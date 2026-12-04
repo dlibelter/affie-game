@@ -1,0 +1,28 @@
+# AFFIE — Affirmation Rhythm Race
+
+## Run it in the p5.js web editor
+1. Paste `sketch.js` into the editor's sketch.js (replace everything).
+2. Replace the editor's `index.html` with the one here (it adds ml5 for poses, p5.webserial for the Arduino, and the Fredoka font).
+3. Upload the `voice` folder (66 mp3s) into the sketch: in the file list click **+ → Create folder**, name it exactly `voice`, then upload the mp3s into it. Any missing line falls back to the browser voice.
+4. Press Play, allow the camera **and microphone**, click the canvas once (browsers need a click before sound), press **F** for fullscreen.
+   Tip: Microsoft Edge has much better fallback voices than Chrome.
+
+## First-time setup at the venue (press C)
+- The canvas shows two tall boards (1:2) with a black gap. Arrow keys move both boards, `-`/`=` resize, `G`/`T` shrink/grow the gap, `Z` stretches to the whole window, `X` resets.
+- Drag the yellow dots onto the real stomp buttons (hold Shift to copy one board's layout to the other). Drag the cyan dot to where the road should vanish. `[` `]` change circle size.
+- Floor mode (Settings or `O`) has its own saved layout: everything below the dashed line lands on the floor.
+- If stomps feel late, use Settings → Timing fix.
+
+## Controls
+| | Player 1 (left) | Player 2 (right) |
+|---|---|---|
+| Stomp left / center / right | A S D | ← ↓ → |
+| Pose / select | W | ↑ |
+
+Arduino sends `STONE,0`..`STONE,5` (0–2 player 1, 3–5 player 2), optionally `POSE,0` / `POSE,1`.
+Menu: every stomp moves down one item; hold hands-on-hips (or W / ↑, or click) to pick. Player 2 joins by stomping on the right board.
+
+Operator keys: Esc menu · Space skip ahead · H status panel · C screen setup · M mirror camera · O floor mode · K colorblind · B/N cycle cameras · V pose camera view · P connect Arduino · F fullscreen · 2 player 2 join/leave · R reset.
+
+## Optional real music
+The music is built in (one high-energy synth track per world, notes follow the melody). To use an mp3 instead, upload it and add it to `AUDIO_FILES.music` in sketch.js with its BPM, e.g. `space: { file: 'music/space.mp3', bpm: 128, offsetMs: 0 }`.
