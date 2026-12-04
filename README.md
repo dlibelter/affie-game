@@ -7,6 +7,13 @@
 4. Press Play, allow the camera **and microphone**, click the canvas once (browsers need a click before sound), press **F** for fullscreen.
    Tip: Microsoft Edge has much better fallback voices than Chrome.
 
+## Run it with no internet (recommended for the demo)
+The p5 web editor needs the internet, so for the demo run the game from this folder on the laptop instead.
+1. Once, while online: `node tools/get_pose_model.mjs` downloads the pose model into `model/movenet/` (without it, poses need the internet; the W / ↑ keys always work).
+2. Start it: `node tools/serve.mjs`, then open **http://localhost:8000** in Chrome or Edge. Allow the camera and microphone (both are asked at startup).
+3. `lib/` already holds p5 1.11.3, ml5 1.5.1, p5.webserial 1.1.3 and the Fredoka font, so nothing loads from the internet. The `voice/` mp3s go next to `sketch.js`.
+4. Rehearse once with Wi-Fi off. The H panel shows the pose model status. Without the internet, saying the sentence is checked by loudness only.
+
 ## First-time setup at the venue (press C)
 - The canvas shows two tall boards (1:2) with a black gap. Arrow keys move both boards, `-`/`=` resize, `G`/`T` shrink/grow the gap, `Z` stretches to the whole window, `X` resets.
 - Drag the yellow dots onto the real stomp buttons (hold Shift to copy one board's layout to the other). Drag the cyan dot to where the road should vanish. `[` `]` change circle size.

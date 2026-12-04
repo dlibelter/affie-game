@@ -3,13 +3,23 @@
 <head>
   <meta charset="utf-8" />
   <title>AFFIE — Affirmation Rhythm Race</title>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.11.3/p5.min.js"></script>
-  <script src="https://unpkg.com/ml5@1/dist/ml5.min.js"></script>
-  <script src="https://unpkg.com/@gohai/p5.webserial@^1/libraries/p5.webserial.js"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet">
-  <style>html, body { margin: 0; padding: 0; overflow: hidden; background: #000; } canvas { display: block; }</style>
+  <!-- Libraries load from the lib/ folder first (works with no internet).
+       If lib/ is missing (for example in the p5 web editor), they load from the internet instead. -->
+  <script src="lib/p5.min.js"></script>
+  <script>window.p5 || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.11.3/p5.min.js"><\/script>')</script>
+  <script src="lib/ml5.min.js"></script>
+  <script>window.ml5 || document.write('<script src="https://unpkg.com/ml5@1.5.1/dist/ml5.min.js"><\/script>')</script>
+  <script src="lib/p5.webserial.js"></script>
+  <script>(window.p5 && p5.prototype.createSerial) || document.write('<script src="https://unpkg.com/@gohai/p5.webserial@1.1.3/libraries/p5.webserial.js"><\/script>')</script>
+  <style>
+    @font-face { font-family: 'Fredoka'; font-weight: 500; src: url(lib/fonts/fredoka-latin-500-normal.woff2) format('woff2'); }
+    @font-face { font-family: 'Fredoka'; font-weight: 600; src: url(lib/fonts/fredoka-latin-600-normal.woff2) format('woff2'); }
+    @font-face { font-family: 'Fredoka'; font-weight: 700; src: url(lib/fonts/fredoka-latin-700-normal.woff2) format('woff2'); }
+    html, body { margin: 0; padding: 0; overflow: hidden; background: #000; } canvas { display: block; }
+  </style>
 </head>
 <body>
+  <script>document.fonts && ['500', '600', '700'].forEach(w => document.fonts.load(w + ' 20px Fredoka'));</script>
   <script src="sketch.js"></script>
 </body>
 </html>

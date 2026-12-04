@@ -39,9 +39,11 @@
 const CONFIG = {
   // ---- Difficulty (Quick Play) ----
   DIFFICULTY: {
-    easy:   { name: 'Level 1 - Steady', bpmMul: 0.8, travel: 2.6, density: 'half',    doubles: 0,    poseBreak: false, bars: 20, window: 1.45 },
-    medium: { name: 'Level 2 - Speedy', bpmMul: 1.0, travel: 1.9, density: 'beat',    doubles: 0.06, poseBreak: false, bars: 24, window: 1.15 },
-    hard:   { name: 'Level 3 - Super fast', bpmMul: 1.0, travel: 1.35, density: 'eighth', doubles: 0.16, poseBreak: true,  bars: 28, window: 1.0 },
+    // Every world plays a level at the same tempo (bpm), so a level is equally hard in every world.
+    // Stomps are whole-body moves, so even Level 3 stays at about 2 stomps a second.
+    easy:   { name: 'Level 1 - Steady',     bpm: 100, travel: 2.6, density: 'half', doubles: 0,    poseBreak: false, bars: 20, window: 1.45 },   // ~0.8 stomps/s
+    medium: { name: 'Level 2 - Speedy',     bpm: 110, travel: 2.0, density: 'mid',  doubles: 0,    poseBreak: false, bars: 24, window: 1.2 },    // ~1.2 stomps/s
+    hard:   { name: 'Level 3 - Super fast', bpm: 120, travel: 1.5, density: 'beat', doubles: 0.05, poseBreak: true,  bars: 28, window: 1.05 },   // ~2 stomps/s
   },
   // timing windows in ms (multiplied by the difficulty's `window`)
   JUDGE: { perfect: 75, great: 140, good: 210 },
@@ -96,9 +98,12 @@ const CONFIG = {
   FRONT_SWAP_SIDES: false,
 
   // ---- Say-it check (microphone) ----
+  POSE_MODEL_LOCAL: 'model/movenet/model.json',   // offline copy of the pose model (see README)
   SAY_LISTEN_MS: 7000,               // how long to listen before moving on anyway
   MIC_LOUD: 0.06,                    // loudness that counts as talking (0..1)
   MIC_NEED_MS: 700,                  // how much talking is needed
+  MIC_MIN_MS: 1500,                  // never accept before this much listening (room noise can't end it early)
+  SAY_DUCK: 0.1,                     // music level while the sentence is read and said
 
   // ---- Misc ----
   SERIAL_BAUD: 9600,
@@ -1841,9 +1846,17 @@ const AudioEngine = {
   applyVolumes() {
     if (!this.ctx) return;
     const v = x => Math.pow(x, 1.6);   // feels more even than linear
-    this.music.gain.value = v(Settings.musicVol) * 0.55;
+    this.music.gain.value = v(Settings.musicVol) * 0.55 * (this.duckK === undefined ? 1 : this.duckK);
     this.sfx.gain.value = v(Settings.sfxVol) * 0.9;
     this.voice.gain.value = v(Settings.voiceVol);
+  },
+  // dip the music (k = 0..1 of normal) smoothly, e.g. while players say their sentence
+  duck(k) {
+    this.duckK = k;
+    if (!this.ctx) return;
+    const v = Math.pow(Settings.musicVol, 1.6) * 0.55 * k;
+    this.music.gain.cancelScheduledValues(this.ctx.currentTime);
+    this.music.gain.setTargetAtTime(v, this.ctx.currentTime, 0.12);
   },
   now() { return this.ctx ? this.ctx.currentTime : 0; },
   latency() { return this.ctx ? (this.ctx.outputLatency || this.ctx.baseLatency || 0) : 0; },
@@ -2247,7 +2260,8 @@ const Mic = {
   listen(words, onDone) {
     this.init();
     const want = words.join(' ').toLowerCase().replace(/[^a-z ]/g, '').split(' ').filter(w => w.length > 1);
-    let finished = false, loudMs = 0, last = millis();
+    let finished = false, loudMs = 0, last = millis(), heardText = false;
+    const t0 = millis(), minOk = () => millis() - t0 >= CONFIG.MIC_MIN_MS;
     const end = (ok) => {
       if (finished) return; finished = true;
       clearInterval(iv);
@@ -2263,7 +2277,7 @@ const Mic = {
           let txt = '';
           for (const res of ev.results) txt += ' ' + res[0].transcript.toLowerCase();
           const hits = want.filter(w => txt.includes(w)).length;
-          if (hits >= Math.max(1, Math.ceil(want.length * 0.5))) end(true);
+          if (hits >= Math.max(1, Math.ceil(want.length * 0.5))) { if (minOk()) end(true); else heardText = true; }
         };
         r.onerror = () => {};
         r.start(); this.rec = r;
@@ -2273,7 +2287,7 @@ const Mic = {
     const iv = setInterval(() => {
       const now = millis(), dt = now - last; last = now;
       if (this.read() > CONFIG.MIC_LOUD) loudMs += dt;
-      if (loudMs > CONFIG.MIC_NEED_MS * (this.rec ? 2.2 : 1)) end(true);
+      if (minOk() && (heardText || loudMs > CONFIG.MIC_NEED_MS * (this.rec ? 2.2 : 1))) end(true);
     }, 50);
     setTimeout(() => end(false), CONFIG.SAY_LISTEN_MS);
     return { cancel: () => end(false) };
@@ -2520,12 +2534,19 @@ const PoseDetector = {
     if (!CONFIG.USE_POSE_DETECTION) { this.status = 'disabled in config'; return; }
     if (typeof ml5 === 'undefined') { this.status = 'ml5 not loaded (keys W / ↑ still work)'; return; }
     this.status = 'loading model…';
-    try {
-      this.model = ml5.bodyPose('MoveNet', { flipped: true }, () => {
-        this.ready = true; this.status = 'ready';
-        if (this.video) this.start(this.video);
-      });
-    } catch (e) { this.status = 'pose model error: ' + e.message; }
+    // Offline: if the MoveNet model was downloaded next to the sketch (model/movenet/), use that copy.
+    fetch(CONFIG.POSE_MODEL_LOCAL, { method: 'HEAD' }).then(r => r.ok, () => false).then(local => {
+      const opts = { flipped: true };
+      if (local) opts.modelUrl = CONFIG.POSE_MODEL_LOCAL;
+      try {
+        this.model = ml5.bodyPose('MoveNet', opts, () => {
+          // with no internet ml5 still calls back, but without a model: don't run it, keys still work
+          if (this.model && this.model.model === null) { this.status = 'pose model did not load (offline?) — keys W / ↑ still work'; return; }
+          this.ready = true; this.status = 'ready' + (local ? ' (offline model)' : '');
+          if (this.video) this.start(this.video);
+        });
+      } catch (e) { this.status = 'pose model error: ' + e.message; }
+    });
   },
   start(video) { this.video = video; if (!this.ready) return; this.running = true; this.status = 'ready'; },
   stop() { this.running = false; this.poses = []; this.video = null; this.busy = false; if (this.ready) this.status = 'no front camera'; },
@@ -2537,8 +2558,12 @@ const PoseDetector = {
     if (now - this.lastRun < CONFIG.POSE_DETECT_EVERY_MS) return;
     this.lastRun = now; this.busy = true;
     const t0 = performance.now();
+    // watchdog: if detection never answers (model failed), stop asking instead of filling the console
+    clearTimeout(this._wd);
+    this._wd = setTimeout(() => { if (this.busy) { this.busy = false; this.fails = (this.fails || 0) + 1; if (this.fails >= 3) { this.running = false; this.status = 'pose detection stopped — keys W / ↑ still work'; } } }, 3000);
     try {
       this.model.detect(v, results => {
+        this.fails = 0;
         this.poses = results || []; this.busy = false;
         this.ms = Math.round(performance.now() - t0);
         this.status = `running · ${this.poses.length} person(s) · ${this.ms} ms`;
@@ -2996,14 +3021,16 @@ function buildChart(theme, diffKey, bpm, introBars, bars, melody, seed) {
     const inTw = twist && bar >= twist.a && bar < twist.b;
     let steps;
     if (inTw && tw.kind === 'shower') {
-      steps = D.density === 'half' ? [0, 4, 8, 12] : D.density === 'beat' ? [0, 4, 6, 8, 12, 14] : [0, 2, 4, 6, 8, 10, 12, 14];
+      steps = D.density === 'beat' ? [0, 4, 6, 8, 12, 14] : [0, 4, 8, 12];
     }
     else if (bar === 0 || bar % 8 === 7) steps = [0, 8];
     else if (D.density === 'half') steps = [0, 8];
-    else if (D.density === 'beat') {
-      steps = [0, 4, 8, 12];
-      for (const s of [6, 14]) if (melody.some(m => m.bar === bar && m.step % 16 === s) && rnd() < 0.35) steps.push(s);
-    } else {
+    else if (D.density === 'mid') {   // beats 1 and 3, plus some 2 and 4 that follow the melody
+      steps = [0, 8];
+      for (const s of [4, 12]) if (melody.some(m => m.bar === bar && m.step % 16 === s) && rnd() < 0.55) steps.push(s);
+      if (steps.length === 2 && rnd() < 0.4) steps.push(12);
+    } else if (D.density === 'beat') steps = [0, 4, 8, 12];
+    else {
       steps = [0, 4, 8, 12];
       for (const m of melody) if (m.bar === bar && (m.step % 16) % 2 === 0 && !steps.includes(m.step % 16) && rnd() < 0.7) steps.push(m.step % 16);
     }
@@ -3035,7 +3062,7 @@ function buildChart(theme, diffKey, bpm, introBars, bars, melody, seed) {
   return { charts, poseBreaks, twist, start: charts[0][0] ? charts[0][0].t : 0, end: charts[0].length ? charts[0][charts[0].length - 1].t : 1 };
 }
 
-function newTrack() { return { notes: [], combo: 0, maxCombo: 0, score: 0, counts: { perfect: 0, great: 0, good: 0, miss: 0 }, missRun: 0, perfRun: 0, poseBonus: false, comboT: 0 }; }
+function newTrack() { return { notes: [], combo: 0, maxCombo: 0, score: 0, counts: { perfect: 0, great: 0, good: 0, miss: 0 }, missRun: 0, perfRun: 0, mult: 1, poseBonus: false, comboT: 0 }; }
 
 class PlayScene {
   constructor(o) {
@@ -3063,6 +3090,12 @@ class PlayScene {
   // ---------- helpers ----------
   clock() { return this.songOn ? Music.time() : (millis() - this.c0) / 1000; }
   after(ms, fn) { const id = this.stageId; this.timers.push({ at: millis() + ms, fn, id }); }
+  leave() {   // called when another scene takes over (Escape, R, results)
+    this.stage = 'left';
+    if (this.listen) { this.listen.cancel(); this.listen = null; }
+    this.stageId = (this.stageId || 0) + 1;
+    AudioEngine.duck(1);
+  }
   say(key, fn, cue = false) { const id = this.stageId; Speech.say(key, () => { if (id === this.stageId && fn) fn(); }, { cue }); }
   judgeWindows() { const k = (this.tutorial ? 1.45 : this.D.window); return { perfect: CONFIG.JUDGE.perfect * k / 1000, great: CONFIG.JUDGE.great * k / 1000, good: CONFIG.JUDGE.good * k / 1000 }; }
   allNotes() { return this.players.flatMap(p => this.tracks[p].notes); }
@@ -3111,8 +3144,14 @@ class PlayScene {
       // ---------------- ending (both modes) ----------------
       case 'sentence':
         this.pose = null;
+        AudioEngine.duck(CONFIG.SAY_DUCK);
         while (this.earned.length < this.words.length) this.awardWord(this.earned.length, true);
-        this.after(900, () => this.say(affKey(this.words), () => this.after(300, () => this.enter('say'))));
+        this.after(900, () => {
+          this.readT0 = millis();
+          // words light up one by one (~0.4 s per word); wait for both the voice and the highlight
+          const readMs = this.words.join(' ').split(' ').length * 400 + 150;
+          this.say(affKey(this.words), () => this.after(Math.max(300, this.readT0 + readMs + 300 - millis()), () => this.enter('say')));
+        });
         break;
       case 'say':
         this.heard = null;
@@ -3123,13 +3162,22 @@ class PlayScene {
             if (this.stage !== 'say') return;
             this.listening = false; this.heard = ok;
             if (ok) {
-              Sfx.pose(); this.players.forEach(p => { Guide.show(p, VOICE_LINES.heard); burst(Layout.panels[p].x + Layout.panels[p].w / 2, Layout.panels[p].y + Layout.panels[p].h * 0.42, 'sparkle', 30, this.theme.burst); });
-              this.say('heard', () => this.after(300, () => this.enter('fist')));
+              // the peak of the game: big cheer, words burst, Affie says it back
+              this.saidT = millis();
+              Sfx.fanfare(true);
+              for (const p of this.players) {
+                const P = Layout.panels[p];
+                Guide.show(p, VOICE_LINES.heard, 3500);
+                burst(P.x + P.w / 2, P.y + P.h * 0.4, 'confetti', 70, PAL.confetti, 0.9);
+                burst(P.x + P.w / 2, P.y + P.h * 0.4, 'sparkle', 40, this.theme.burst);
+              }
+              this.say('heard', () => this.say(affKey(this.words), () => this.after(Math.max(400, this.saidT + 3000 - millis()), () => this.enter('fist'))));
             } else this.after(400, () => this.enter('fist'));
           });
         });
         break;
       case 'fist':
+        AudioEngine.duck(1);
         this.pose = 'fist'; this.posed = [false, false];
         this.players.forEach(p => Guide.show(p, VOICE_LINES.pose_fist, 3000));
         this.say('pose_fist');
@@ -3155,8 +3203,8 @@ class PlayScene {
   startSong(bars, introBars, diffKey) {
     const D = CONFIG.DIFFICULTY[diffKey];
     this.songDiff = diffKey; this.travel = D.travel; this.introBars = introBars;
-    const bpmStart = Music.play(this.theme, { mode: 'game', bpmMul: D.bpmMul, bars: introBars + bars + 1, introBars, onEnd: () => this.songEnd() });
-    const chart = buildChart(this.tutorial ? { ...this.theme, twist: null } : this.theme, diffKey, Music.bpm, introBars, bars, Music.melody.filter(m => m.bar < bars), hashStr(this.theme.id + diffKey) + (this.tutorial ? 3 : Math.floor(Math.random() * 1000)));
+    const bpmStart = Music.play(this.theme, { mode: 'game', bpmMul: D.bpm / this.theme.music.bpm, bars: introBars + bars + 1, introBars, onEnd: () => this.songEnd() });
+    const chart = buildChart(this.tutorial ? { ...this.theme, twist: null } : this.theme, diffKey, Music.bpm, introBars, bars, Music.melody.filter(m => m.bar < bars), hashStr(this.theme.id + diffKey) + (this.tutorial ? 3 : 0));   // same song = same notes, so players can learn it
     if (Music.fileMode) {   // real music file: notes on a plain beat grid
       for (const ch of chart.charts) for (const n of ch) n.t = Math.round(n.t / (60 / Music.bpm / 2)) * (60 / Music.bpm / 2);
     }
@@ -3263,7 +3311,8 @@ class PlayScene {
     n.judged = j; n.hitAt = millis();
     const tr = this.tracks[n.p], P = Layout.panels[n.p], S = P.stones[n.lane];
     tr.counts[j]++; tr.combo++; tr.maxCombo = Math.max(tr.maxCombo, tr.combo); tr.missRun = 0;
-    const mult = 1 + Math.min(3, Math.floor(tr.combo / 10));
+    if (tr.combo % 10 === 0) tr.mult = Math.min(4, tr.mult + 1);   // +1 step every 10 in a row
+    const mult = tr.mult;
     tr.score += CONFIG.POINTS[j] * mult;
     tr.perfRun = j === 'perfect' ? tr.perfRun + 1 : 0;
     Sfx.smash(j);
@@ -3311,6 +3360,7 @@ class PlayScene {
           n.judged = 'miss'; n.hitAt = now;
           const tr = this.tracks[n.p];
           tr.counts.miss++; tr.combo = 0; tr.perfRun = 0; tr.missRun++;
+          tr.mult = Math.max(1, tr.mult - 1);   // a miss only drops one step, never back to x1
           Sfx.miss();
           this.judgePop(n.p, n.lane, 'miss');
           if (tr.missRun === 4) Guide.cheer(n.p, ['cheer_5', 'cheer_9'][Math.floor(Math.random() * 2)]);
@@ -3352,7 +3402,7 @@ class PlayScene {
       this.drawHUD(P, t, beat);
       if (this.inPoseBreak() || this.pose) this.drawPosePrompt(P, t);
       if (this.stage === 'count' || (this.stage === 'song' && this.clock() < this.songStart)) this.drawCountdown(P);
-      if (this.stage === 'say') this.drawSayIt(P, t);
+      if (this.stage === 'say' && !this.saidT) this.drawSayIt(P, t);
       if (this.stage === 'fist' && Settings.photos && !this.tutorial) {
         drawCameraIcon(P.x + P.w * 0.18, P.y + P.h * 0.53, P.u * 9, true);
         drawText('Smile!', P.x + P.w * 0.18, P.y + P.h * 0.53 + P.u * 7, P.u * 3.6, '#fff', { outline: rgba(PAL.ink), outlineW: P.u * 0.7 });
@@ -3468,11 +3518,15 @@ class PlayScene {
     if (tr.combo >= 3 && !this.inPoseBreak() && (this.songOn || this.stage.startsWith('t_'))) {
       const pop = 1 + Math.max(0, 1 - (millis() - tr.comboT) / 400) * 0.4;
       const y = P.y + P.h * 0.62;
-      const mult = 1 + Math.min(3, Math.floor(tr.combo / 10));
+      const mult = tr.mult;
       drawText(tr.combo + ' COMBO', P.x + P.w / 2, y, u * 5.5 * pop * (1 + beat * 0.05), rgba(lighten(playerCol(P.p), 0.5)), { outline: rgba(PAL.ink), outlineW: u * 1.1, alpha: 0.9, shadow: true });
       if (mult > 1) drawText('x' + mult, P.x + P.w / 2, y + u * 5.5, u * 4, '#ffd23f', { outline: rgba(PAL.ink), outlineW: u * 0.9 });
     }
     this.drawSentence(P, t, beat);
+    if (this.saidT && millis() - this.saidT < 3000 && this.stage === 'say') {
+      const k = (millis() - this.saidT) / 1000, sz = P.u * 10 * (k < 0.4 ? easeOutBack(k / 0.4) : 1 + Music.pulse() * 0.05);
+      drawText('YOU SAID IT!', P.x + P.w / 2, P.y + P.h * 0.6, sz, '#ffd34d', { weight: 700, outline: rgba(NEON_INK), outlineW: sz * 0.12, shadow: true, alpha: constrain((3 - k) / 0.5, 0, 1) });
+    }
   }
   drawSentence(P, t, beat) {
     const u = P.u, b = easeInOut(this.bigT);
@@ -3491,15 +3545,30 @@ class PlayScene {
       roundRectPath(c, x - gap * 2, cy - h * scale * 0.85, total * scale + gap * 4, h * scale * 1.85, h * 0.4);
       c.fillStyle = 'rgba(25,12,55,0.6)'; c.fill(); c.restore();
     }
+    // which tile Affie is reading right now (about 0.4 s per spoken word)
+    let reading = -1;
+    if (this.stage === 'sentence' && this.readT0 > 0) {
+      const el = (millis() - this.readT0) / 1000 - 0.15;
+      let acc = 0;
+      for (let i = 0; i < W; i++) { acc += this.words[i].split(' ').length * 0.4; if (el < acc) { reading = i; break; } }
+      if (reading < 0) reading = W - 1;
+    }
+    const lvl = this.stage === 'say' && this.listening ? constrain(Mic.level / (CONFIG.MIC_LOUD * 3), 0, 1) : 0;
+    const said = this.saidT ? (millis() - this.saidT) / 1000 : 99;
+    if (lvl > 0) softGlow(P.x + P.w / 2, cy, total * scale * 0.6, [255, 220, 120], 0.25 + lvl * 0.5);
     for (let i = 0; i < W; i++) {
       const w = widths[i] * scale, hh = h * scale, cx = x + w / 2;
       const e = this.earned[i];
+      const lit = i === reading ? 1 : 0;
+      const pop = said < 1.2 ? 1 + 0.35 * Math.sin(Math.min(1, said * 2.5 - i * 0.25) * PI) * (said * 2.5 - i * 0.25 > 0 ? 1 : 0) : 1;
+      const grow = (1 + lit * 0.22) * (1 + lvl * 0.12 * Math.sin(t * 18 + i)) * pop;
       if (!e) drawSlot(cx, cy, w, hh);
       else {
         const pu = (millis() - e.t) / 400;
         const k = pu < 1 ? easeOutBack(pu) : 1;
         const dance = this.stage === 'celebrate' || this.stage === 'fist' ? Math.sin(t * 6 - i) * hh * 0.12 : 0;
-        drawTile(cx, cy + dance - (1 - k) * u * 10, w * k, hh * k, e.text, e.col, { glow: b > 0.5 ? 0.4 + beat * 0.4 : 0 });
+        const jump = lit * hh * 0.25;
+        drawTile(cx, cy + dance - jump - (1 - k) * u * 10, w * k * grow, hh * k * grow, e.text, e.col, { glow: lit ? 1 : lvl > 0 ? 0.3 + lvl * 0.7 : b > 0.5 ? 0.4 + beat * 0.4 : 0 });
       }
       x += w + gap * scale;
     }
@@ -3961,7 +4030,7 @@ class ResultsScene {
 let scene = null;
 let hudOn = false, debugFront = false, lastFrame = 0, lastError = null, fpsSmooth = 60;
 
-function setScene(s) { scene = s; }
+function setScene(s) { if (scene && scene !== s && scene.leave) scene.leave(); scene = s; }
 function goMenu() { Speech.cancel(); setScene(new MenuScene('main')); }
 
 function setup() {
@@ -3973,6 +4042,7 @@ function setup() {
   Arduino.init();
   PoseDetector.init();
   Cams.init();
+  Mic.init();   // ask for the mic now, not in the middle of the ending
   setScene(new MenuScene('main'));
   lastFrame = millis();
 }
