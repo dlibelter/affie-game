@@ -1971,6 +1971,8 @@ const VOICE_LINES = {
 // affirmation sentences get their own voice lines too
 function affKey(words) { return 'aff_' + words.join(' ').toLowerCase().replace(/[^a-z]+/g, '_').replace(/^_|_$/g, ''); }
 for (const a of [...CONFIG.AFFIRMATIONS, ...CONFIG.TEAM_AFFIRMATIONS]) VOICE_LINES[affKey(a)] = a.join(' ') + '.';
+// every line ends with "!" (matches the recorded voice files)
+for (const k of Object.keys(VOICE_LINES)) VOICE_LINES[k] = VOICE_LINES[k].replace(/[.!?\s]*$/, '!');
 
 const Speech = {
   voice: null, speaking: false, text: '', lastEnd: 0, token: 0, src: null,
