@@ -41,9 +41,9 @@ const CONFIG = {
   DIFFICULTY: {
     // Every world plays a level at the same tempo (bpm), so a level is equally hard in every world.
     // Stomps are whole-body moves, so even Level 3 stays at about 2 stomps a second.
-    easy:   { name: 'Level 1 - Steady',     bpm: 88,  travel: 3.0, density: 'sparse', doubles: 0,  poseBreak: false, bars: 18, window: 1.6 },    // fewest stomps, slowest
-    medium: { name: 'Level 2 - Speedy',     bpm: 100, travel: 2.3, density: 'mid',  doubles: 0,    poseBreak: false, bars: 22, window: 1.35 },   // more stomps, a bit faster
-    hard:   { name: 'Level 3 - Super fast', bpm: 116, travel: 1.6, density: 'beat', doubles: 0.03, poseBreak: true,  bars: 26, window: 1.1 },    // most stomps, fastest (still footable)
+    easy:   { name: 'Level 1 - Steady',     bpm: 80,  travel: 3.6, density: 'sparse', doubles: 0,  poseBreak: false, bars: 18, window: 1.6 },    // fewest stomps, slowest
+    medium: { name: 'Level 2 - Speedy',     bpm: 92,  travel: 2.8, density: 'mid',  doubles: 0.2,  poseBreak: false, bars: 22, window: 1.35 },   // more stomps, a bit faster
+    hard:   { name: 'Level 3 - Super fast', bpm: 116, travel: 1.6, density: 'beat', doubles: 0.12, poseBreak: [[0.25, 'fist'], [0.5, 'wide'], [0.86, 'hips']], bars: 26, window: 1.1 },    // most stomps, fastest (still footable)
   },
   // timing windows in ms (multiplied by the difficulty's `window`)
   JUDGE: { perfect: 75, great: 140, good: 210 },
@@ -95,6 +95,8 @@ const CONFIG = {
   // ---- Pose detection (front camera, ml5 bodyPose) ----
   USE_POSE_DETECTION: true,
   POSE_DETECT_EVERY_MS: 120,
+  POSE_STONES: [0, 2],               // power poses: each player also stands on these 2 stones (0 left, 1 middle, 2 right)
+  TEXT_HOLD: 1.4,                    // Affie's speech bubbles stay up this much longer than the default, for reading
   HOLD_POSE_MS: 800,                 // how long to hold a pose to count / to select in the menu
   KP_MIN_CONF: 0.2,                  // keypoints below this confidence are ignored
   POSE_GRACE_MS: 450,                // a pose that flickers off for less than this keeps its hold progress
@@ -1816,6 +1818,22 @@ function drawLaneSymbol(x, y, r, lane, col) {
   c.restore();
 }
 
+// a flat stepping stone (power-pose stones). Lit = stepped on.
+function drawPoseStone(x, y, r, on, col, t) {
+  const c = C2(); c.save();
+  if (on) softGlow(x, y, r * 2.2, col, 0.6);
+  c.translate(x, y); c.scale(1, 0.62);
+  c.beginPath(); c.ellipse(0, r * 0.22, r, r, 0, 0, TWO_PI); c.fillStyle = on ? rgba(shade(col, 0.55)) : 'rgba(60,60,80,0.9)'; c.fill();
+  c.beginPath(); c.ellipse(0, 0, r, r, 0, 0, TWO_PI);
+  c.fillStyle = on ? radialG(-r * 0.3, -r * 0.4, 0, 0, 0, r, [[0, rgba(lighten(col, 0.6))], [1, rgba(col)]])
+                   : radialG(-r * 0.3, -r * 0.4, 0, 0, 0, r, [[0, '#b9b7c9'], [1, '#77758a']]);
+  c.fill();
+  c.lineWidth = r * 0.14; c.strokeStyle = rgba(NEON_INK); c.stroke();
+  if (!on) { c.setLineDash([r * 0.3, r * 0.25]); c.beginPath(); c.ellipse(0, 0, r * 0.62, r * 0.62, 0, 0, TWO_PI); c.lineWidth = r * 0.08; c.strokeStyle = 'rgba(255,255,255,0.6)'; c.stroke(); }
+  c.restore();
+  if (on) drawText('✓', x, y - r * 0.05, r * 0.9, '#fff', { weight: 700, outline: rgba(NEON_INK), outlineW: r * 0.12 });
+}
+
 /* ============================================================
    AUDIO — engine (volume buses), music, sound effects,
    Affie's voice and the microphone "say it" check.
@@ -2115,6 +2133,10 @@ const Sfx = {
   },
   starPop(i) { Synth.osc(AudioEngine.sfx, 'triangle', [784, 988, 1175][i % 3], this.t, 0.4, 0.2); Synth.noise(AudioEngine.sfx, this.t, 0.2, 0.08, 'highpass', 6000); },
   shutter() { const b = AudioEngine.sfx, t = this.t; Synth.noise(b, t, 0.05, 0.5, 'highpass', 3000); Synth.noise(b, t + 0.09, 0.06, 0.4, 'highpass', 2500); },
+  chime(i) {   // a stone lights up for the power pose
+    const t = this.t, f = [880, 1175][i % 2];
+    Synth.osc(AudioEngine.sfx, 'sine', f, t, 0.6, 0.2); Synth.osc(AudioEngine.sfx, 'triangle', f * 2, t + 0.02, 0.35, 0.07);
+  },
   whoosh() { Synth.noise(AudioEngine.sfx, this.t, 0.5, 0.2, 'bandpass', 400, 1, { freqTo: 3000 }); },
 };
 // never let an audio hiccup stop the game
@@ -2163,7 +2185,7 @@ const VOICE_LINES = {
   theme_space: 'Space!', theme_racecar: 'Race car!', theme_flowers: 'Dancing flowers!', theme_underwater: 'Underwater!', theme_candy: 'Candy land!', theme_snow: 'Snow and ice city!', theme_dragon: 'Dragon castle!',
   ready: 'Get ready!', go: "Let's go!",
   cheer_1: 'Yay!', cheer_2: "You're doing great!", cheer_3: 'Awesome!', cheer_4: 'Wow!', cheer_5: 'Keep going!', cheer_6: 'Super stomp!', cheer_7: 'Amazing!', cheer_8: 'So cool!', cheer_9: "You've got this!", cheer_10: 'Boom!',
-  combo: 'Combo!', word: 'You earned a word!', pose_wide: 'Arms out wide!', pose_fist: 'Fist to the sky!',
+  combo: 'Combo!', word: 'You earned a word!', pose_wide: 'Arms out wide!', pose_fist: 'Fist to the sky!', pose_hips: 'Hands on your hips!',
   say_it: 'Now you say it!', say_it_we: 'Now say it together!', heard: 'I heard you!',
   finish: 'You did it!', finish_we: 'You did it! Amazing teamwork!', new_best: 'New best score! Woo-hoo!',
   t_intro: "Grumpy monsters are coming with grumpy thoughts! Stomp them when they reach your circle!",
@@ -2172,6 +2194,7 @@ const VOICE_LINES = {
   t_nice: 'Nice smash!', t_beat: "Now let's stomp to the music! Stomp right when they touch the circle for a perfect!",
   t_pose: 'Sometimes Affie asks for a pose. Stretch your arms out wide like this!', t_words: 'Every smash helps you build a power sentence!',
   t_done: "You're ready to play!",
+  pose_stones: 'Stand on the two glowing stones, then strike the pose!',
 };
 // affirmation sentences get their own voice lines too
 function affKey(words) { return 'aff_' + words.join(' ').toLowerCase().replace(/[^a-z]+/g, '_').replace(/^_|_$/g, ''); }
@@ -2612,7 +2635,8 @@ const PoseDetector = {
       this.labels[p] = cls;
       for (const name of POSE_NAMES) {
         if (cls[name]) this.seen[p][name] = now;
-        const on = cls[name] || (this.hold[p][name] && now - (this.seen[p][name] || 0) < CONFIG.POSE_GRACE_MS);
+        const gate = !(scene && scene.poseGate) || scene.poseGate(p);   // e.g. both pose stones stepped on
+        const on = gate && (cls[name] || (this.hold[p][name] && now - (this.seen[p][name] || 0) < CONFIG.POSE_GRACE_MS));
         if (on && wanted.includes(name)) {
           if (!this.hold[p][name]) this.hold[p][name] = now;
           this.prog[p][name] = Math.min(1, (now - this.hold[p][name]) / CONFIG.HOLD_POSE_MS);
@@ -2945,7 +2969,7 @@ const Guide = {
     this.bubble[p] = { txt, t: millis() }; this.hop[p] = millis();
     if (millis() - this.lastVoice > 3500 && !Speech.speaking) { this.lastVoice = millis(); Speech.say(key, null, { cue: true }); }
   },
-  show(p, txt, ms = 2500) { this.bubble[p] = { txt, t: millis(), ms }; this.hop[p] = millis(); },
+  show(p, txt, ms = 2500) { ms *= CONFIG.TEXT_HOLD; this.bubble[p] = { txt, t: millis(), ms }; this.hop[p] = millis(); },
   draw(P, t, beat, o = {}) {
     const s = P.w * (o.big ? 0.36 : 0.22);
     const x = o.x !== undefined ? o.x : P.x + P.w - s * 0.62, ground = o.y !== undefined ? o.y : P.y + s * 1.4;
@@ -3031,10 +3055,14 @@ function buildChart(theme, diffKey, bpm, introBars, bars, melody, seed) {
   const mid = Math.floor(bars / 2);
   const barT = b => (introSteps + b * 16) * stepT;
   const poseBreaks = [];
-  if (D.poseBreak) poseBreaks.push({ t0: barT(mid), t1: barT(mid + 2), pose: 'wide', key: 'pose_wide', done: [false, false] });
+  // Level 3: several power-pose breaks spread through the song (2 bars each, announced a beat early)
+  if (D.poseBreak) for (const [f, pose] of D.poseBreak) {
+    const bb = Math.round(bars * f);
+    poseBreaks.push({ t0: barT(bb), t1: barT(bb + 2), pose, key: 'pose_' + pose, done: [false, false] });
+  }
   // this world's challenge twist, about two thirds of the way through
   const tw = theme.twist || null;
-  const secA = Math.max(mid + 3, Math.floor(bars * 0.66)), secLen = tw && tw.kind === 'pose' ? 2 : 4;
+  const secA = Math.max(mid + 4, Math.floor(bars * 0.66)), secLen = tw && tw.kind === 'pose' ? 2 : 4;
   const twist = tw ? { ...tw, id: theme.id, a: secA, b: secA + secLen, t0: barT(secA), t1: barT(secA + secLen) } : null;
   if (tw && tw.kind === 'pose') poseBreaks.push({ t0: twist.t0, t1: twist.t1, pose: tw.pose, key: 'tw_' + theme.id, label: tw.name, done: [false, false] });
   const inPB = bar => poseBreaks.some(pb => bar >= Math.round(pb.t0 / stepT - introSteps) / 16 && bar < Math.round(pb.t1 / stepT - introSteps) / 16);
@@ -3162,7 +3190,7 @@ class PlayScene {
         Music.play(this.theme, { mode: 'menu' });
         this.pose = 'wide'; this.posed = [false, false];
         this.players.forEach(p => Guide.show(p, VOICE_LINES.t_pose, 5000));
-        this.say('t_pose');
+        this.say('t_pose', () => { this.players.forEach(p => Guide.show(p, VOICE_LINES.pose_stones, 4000)); this.say('pose_stones'); });
         this.after(20000, () => this.poseDone());
         break;
       // ---------------- ending (both modes) ----------------
@@ -3271,6 +3299,16 @@ class PlayScene {
   // ---------- input ----------
   onStomp(p, lane) {
     if (!this.players.includes(p)) return;
+    const st = this.poseStonesNow(), si = CONFIG.POSE_STONES.indexOf(lane);
+    if (st && si >= 0) {
+      if (!st[p][si]) {
+        st[p][si] = true; this.stonePopT[p][si] = millis(); Sfx.chime(si);
+        const P = Layout.panels[p], S = P.stones[lane];
+        ring(S.x, S.y, P.r * 1.5, playerCol(p), 0.5, Settings.floorMode ? 1 : 0.5);
+        burst(S.x, S.y - P.r * 0.3, 'sparkle', 14, this.theme.burst, 0.7);
+      }
+      if (!this.songOn) return;
+    }
     const notes = this.tracks[p].notes;
     const now = this.clock() - Settings.inputOffsetMs / 1000;
     const W = this.judgeWindows();
@@ -3287,9 +3325,18 @@ class PlayScene {
     const j = bd <= W.perfect ? 'perfect' : bd <= W.great ? 'great' : 'good';
     this.hit(best, j);
   }
+  // ---- power-pose stones: during a power pose each player also steps on 2 stones (they stay lit once stepped on) ----
+  powerPoseKey() { const pb = this.inPoseBreak(); return pb ? 'pb' + pb.t0 : this.pose ? this.pose + ':' + this.stageId : null; }
+  poseStonesNow() {
+    const k = this.powerPoseKey();
+    if (k !== this._psKey) { this._psKey = k; this.poseStones = [[false, false], [false, false]]; this.stonePopT = [[0, 0], [0, 0]]; }
+    return k ? this.poseStones : null;
+  }
+  poseGate(p) { const st = this.poseStonesNow(); return !st || (st[p][0] && st[p][1]); }
   onPoseKey(p) { const pb = this.inPoseBreak(); if (pb) this.onPose(p, pb.pose); else if (this.pose) this.onPose(p, this.pose); }
   onPose(p, name) {
     if (!this.players.includes(p)) return;
+    if (!this.poseGate(p)) return;   // both pose stones first
     const pb = this.inPoseBreak();
     if (pb && name === pb.pose) {
       const tr = this.tracks[p];
@@ -3489,7 +3536,7 @@ class PlayScene {
         c.restore();
       }
       drawGrump(Q.x, Q.y - bob, s, spec, { t, squash: it.squash, alpha: it.alpha, seed: n.seed, beat: Music.pulse() });
-      const signA = it.alpha * constrain((Q.k - 0.3) / 0.25, 0, 1) * (n.judged ? 0 : 1);
+      const signA = it.alpha * constrain((Q.k - 0.1) / 0.18, 0, 1) * (n.judged || it.z < -0.3 ? 0 : 1);   // tags show from far away so there's time to read them
       if (n.label) drawGrumpSign(Q.x, Q.y - bob - s * 0.95, s, n.label, signA, Settings.colorblind);
       if (Settings.colorblind && !n.judged) drawLaneSymbol(Q.x, Q.y - s * 0.05, s * 0.09, n.lane, '#fff');
     }
@@ -3602,12 +3649,26 @@ class PlayScene {
     const name = pb ? pb.pose : this.pose;
     const done = pb ? pb.done[P.p] : this.posed[P.p];
     const prog = done ? 1 : PoseDetector.progress(P.p, name);
-    const h = P.h * 0.26, top = P.y + P.h * (this.bigT > 0.5 ? 0.5 : 0.44);
+    const h = P.h * 0.22, top = P.y + P.h * (this.bigT > 0.5 ? 0.46 : 0.4);
     const c = C2(); c.save();
-    roundRectPath(c, P.x + P.w * 0.2, top, P.w * 0.6, h * 1.2, P.u * 4); c.fillStyle = 'rgba(25,12,55,0.55)'; c.fill(); c.restore();
-    drawPoseFigure(P.x + P.w / 2, top + h * 0.62, h, name, playerCol(P.p), prog, done, t);
+    roundRectPath(c, P.x + P.w * 0.18, top, P.w * 0.64, h * 1.82, P.u * 4); c.fillStyle = 'rgba(25,12,55,0.6)'; c.fill(); c.restore();
+    drawPoseFigure(P.x + P.w / 2, top + h * 0.6, h, name, playerCol(P.p), prog, done, t);
+    // the 2 stepping stones to stand on, lit once stepped on
+    const st = this.poseStonesNow();
+    if (st) {
+      const sy = top + h * 1.3;
+      CONFIG.POSE_STONES.forEach((lane, i) => {
+        const sx = P.x + P.w / 2 + (i ? 1 : -1) * P.w * 0.16, on = st[P.p][i];
+        const pop = on ? 1 + 0.4 * Math.max(0, 1 - (millis() - this.stonePopT[P.p][i]) / 300) : 1 + 0.06 * Math.sin(t * 6 + i);
+        drawPoseStone(sx, sy, P.u * 7 * pop, on, playerCol(P.p), t);
+        // and pulse the real stone on the board so they know where to step
+        const S = P.stones[lane];
+        if (!on) { const k = (t * 1.6 + i * 0.5) % 1; const cc = C2(); cc.save(); cc.translate(S.x, S.y); cc.scale(1, Settings.floorMode ? 1 : 0.5); cc.beginPath(); cc.arc(0, 0, P.r * (1 + k * 0.8), 0, TWO_PI); cc.lineWidth = P.r * 0.12; cc.strokeStyle = rgba(playerCol(P.p), 0.9 * (1 - k)); cc.stroke(); cc.restore(); }
+        else softGlow(S.x, S.y, P.r * 1.6, playerCol(P.p), 0.55);
+      });
+    }
     const label = (pb && pb.label) || { wide: 'Arms out wide!', fist: 'Fist to the sky!', hips: 'Hands on hips!' }[name];
-    drawText(label, P.x + P.w / 2, top + h * 1.32, P.u * 5, '#fff', { outline: rgba(PAL.ink), outlineW: P.u });
+    drawText(label, P.x + P.w / 2, top + h * 1.64, P.u * 5, '#fff', { outline: rgba(PAL.ink), outlineW: P.u });
   }
   drawCountdown(P) {
     const b = Music.beat();
