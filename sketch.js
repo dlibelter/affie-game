@@ -41,7 +41,7 @@ const CONFIG = {
   DIFFICULTY: {
     // Every world plays a level at the same tempo (bpm), so a level is equally hard in every world.
     // Stomps are whole-body moves, so even Level 3 stays at about 2 stomps a second.
-    easy:   { name: 'Level 1 - Steady',     bpm: 100, travel: 2.6, density: 'half', doubles: 0,    poseBreak: false, bars: 20, window: 1.45 },   // ~0.8 stomps/s
+    easy:   { name: 'Level 1 - Steady',     bpm: 88,  travel: 3.0, density: 'half', doubles: 0,    poseBreak: false, bars: 18, window: 1.6 },    // ~0.7 stomps/s
     medium: { name: 'Level 2 - Speedy',     bpm: 110, travel: 2.0, density: 'mid',  doubles: 0,    poseBreak: false, bars: 24, window: 1.2 },    // ~1.2 stomps/s
     hard:   { name: 'Level 3 - Super fast', bpm: 120, travel: 1.5, density: 'beat', doubles: 0.05, poseBreak: true,  bars: 28, window: 1.05 },   // ~2 stomps/s
   },
@@ -86,7 +86,10 @@ const CONFIG = {
   // ---- Camera mirror ----
   CAM_W: 640, CAM_H: 480,
   FRONT_CAM_W: 320, FRONT_CAM_H: 240,
-  REAR_FLIP: false,
+  // Mirror view: the person standing on the left must show on the left board.
+  // 'auto' = flip when the mirror camera faces the players (it is also the pose camera, or the only camera),
+  // no flip when it is behind the players. Set true / false to force it.
+  REAR_FLIP: 'auto',
   MIRROR_ART_OPACITY: 0.55,          // how strongly the theme art covers the camera mirror
 
   // ---- Pose detection (front camera, ml5 bodyPose) ----
@@ -2491,6 +2494,11 @@ const Cams = {
       this.open('rear'); this.open('front');
     } catch (e) { this.status = 'no camera: ' + e.message; }
   },
+  // does the mirror camera look at the players' faces (then flip it like a mirror) or at their backs?
+  rearFacesPlayers() {
+    if (CONFIG.REAR_FLIP !== 'auto') return !!CONFIG.REAR_FLIP;
+    return this.devices.length <= 1 || this.rearIdx === this.frontIdx;
+  },
   label(which) {
     const i = which === 'rear' ? this.rearIdx : this.frontIdx;
     if (i < 0 || !this.devices[i]) return 'none';
@@ -2750,7 +2758,7 @@ function drawMirrorFeed() {
   if (!Settings.cameraMirror || !v || !vw || v.elt.readyState < 2) return false;
   const sc = Math.max(A.w / vw, A.h / vh), w = vw * sc, h = vh * sc;
   push();
-  if (CONFIG.REAR_FLIP) { translate(A.x * 2 + A.w, 0); scale(-1, 1); }
+  if (Cams.rearFacesPlayers()) { translate(A.x * 2 + A.w, 0); scale(-1, 1); }
   image(v, A.x + (A.w - w) / 2, A.y + (A.h - h) / 2, w, h);
   pop();
   Cams.rearLive = true;
