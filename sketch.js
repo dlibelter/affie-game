@@ -39,9 +39,9 @@
 const CONFIG = {
   // ---- Difficulty (Quick Play) ----
   DIFFICULTY: {
-    easy:   { name: 'Easy',   bpmMul: 0.8, travel: 2.6, density: 'half',    doubles: 0,    poseBreak: false, bars: 20, window: 1.45 },
-    medium: { name: 'Medium', bpmMul: 1.0, travel: 1.9, density: 'beat',    doubles: 0.06, poseBreak: false, bars: 24, window: 1.15 },
-    hard:   { name: 'Hard',   bpmMul: 1.0, travel: 1.35, density: 'eighth', doubles: 0.16, poseBreak: true,  bars: 28, window: 1.0 },
+    easy:   { name: 'Level 1 - Steady', bpmMul: 0.8, travel: 2.6, density: 'half',    doubles: 0,    poseBreak: false, bars: 20, window: 1.45 },
+    medium: { name: 'Level 2 - Speedy', bpmMul: 1.0, travel: 1.9, density: 'beat',    doubles: 0.06, poseBreak: false, bars: 24, window: 1.15 },
+    hard:   { name: 'Level 3 - Super fast', bpmMul: 1.0, travel: 1.35, density: 'eighth', doubles: 0.16, poseBreak: true,  bars: 28, window: 1.0 },
   },
   // timing windows in ms (multiplied by the difficulty's `window`)
   JUDGE: { perfect: 75, great: 140, good: 210 },
@@ -1910,6 +1910,7 @@ const Sfx = {
     this.cheer(big);
   },
   starPop(i) { Synth.osc(AudioEngine.sfx, 'triangle', [784, 988, 1175][i % 3], this.t, 0.4, 0.2); Synth.noise(AudioEngine.sfx, this.t, 0.2, 0.08, 'highpass', 6000); },
+  shutter() { const b = AudioEngine.sfx, t = this.t; Synth.noise(b, t, 0.05, 0.5, 'highpass', 3000); Synth.noise(b, t + 0.09, 0.06, 0.4, 'highpass', 2500); },
   whoosh() { Synth.noise(AudioEngine.sfx, this.t, 0.5, 0.2, 'bandpass', 400, 1, { freqTo: 3000 }); },
 };
 // never let an audio hiccup stop the game
@@ -1954,7 +1955,7 @@ const VOICE_LINES = {
   welcome: "Hi! I'm Affie! Stomp to move, and put your hands on your hips to pick!",
   hi_star: 'Hi Star!', hi_sun: 'Hi Sun! Welcome, buddy!',
   menu_play: 'Play!', menu_learn: 'Learn how to play!', menu_theme: 'Pick a world!', menu_scores: 'Your scores!', menu_settings: 'Settings!', menu_back: 'Go back!',
-  diff_easy: 'Easy! Nice and slow.', diff_medium: 'Medium!', diff_hard: 'Hard! Super fast!',
+  diff_easy: 'Level one, steady!', diff_medium: 'Level two, speedy!', diff_hard: 'Level three, super fast!',
   theme_space: 'Space!', theme_racecar: 'Race car!', theme_flowers: 'Dancing flowers!', theme_underwater: 'Underwater!', theme_candy: 'Candy land!', theme_snow: 'Snow and ice city!', theme_dragon: 'Dragon castle!',
   ready: 'Get ready!', go: "Let's go!",
   cheer_1: 'Yay!', cheer_2: "You're doing great!", cheer_3: 'Awesome!', cheer_4: 'Wow!', cheer_5: 'Keep going!', cheer_6: 'Super stomp!', cheer_7: 'Amazing!', cheer_8: 'So cool!', cheer_9: "You've got this!", cheer_10: 'Boom!',
@@ -2092,7 +2093,7 @@ const Mic = {
    ============================================================ */
 const Settings = {
   musicVol: 0.7, sfxVol: 0.85, voiceVol: 1, voiceCues: true, colorblind: false,
-  cameraMirror: true, floorMode: false, theme: 'space', inputOffsetMs: 0,
+  cameraMirror: true, floorMode: false, photos: true, theme: 'space', inputOffsetMs: 0,
   gap: CONFIG.DEFAULT_GAP, boardAspect: 0.5, boardScale: 1, offX: 0, offY: 0, fitWindow: false,
   load() {
     try { Object.assign(this, JSON.parse(localStorage.getItem('affie2.settings') || '{}')); } catch (e) {}
@@ -2119,8 +2120,75 @@ const History = {
     return b;
   },
   add(r) { this.list.push(r); this.save(); },
-  erase() { this.list = []; this.save(); },
+  erase() { this.list = []; this.save(); Photos.clear(); },
 };
+
+/* ============================================================
+   PHOTOS — a snapshot of the players at the final pose, shown
+   next to that score. Saved only on this computer (IndexedDB),
+   deleted by "Erase history". Turn off in Settings.
+   ============================================================ */
+const Photos = {
+  db: null, cache: {}, loading: {},
+  open() {
+    if (this.db || !window.indexedDB) return Promise.resolve(this.db);
+    return new Promise(res => {
+      const rq = indexedDB.open('affie2', 1);
+      rq.onupgradeneeded = () => rq.result.createObjectStore('photos');
+      rq.onsuccess = () => { this.db = rq.result; res(this.db); };
+      rq.onerror = () => res(null);
+    });
+  },
+  // grabs a small picture from the camera that faces the players (pose camera first)
+  capture() {
+    for (const v of [Cams.front, Cams.rear]) {
+      if (!v || !v.elt || v.elt.readyState < 2 || !v.elt.videoWidth) continue;
+      const cv = document.createElement('canvas'); cv.width = 320; cv.height = 240;
+      const c = cv.getContext('2d');
+      const vw = v.elt.videoWidth, vh = v.elt.videoHeight, sc = Math.max(320 / vw, 240 / vh);
+      if (v === Cams.front) { c.translate(320, 0); c.scale(-1, 1); }   // mirror it so it looks natural
+      c.drawImage(v.elt, (320 - vw * sc) / 2, (240 - vh * sc) / 2, vw * sc, vh * sc);
+      return cv.toDataURL('image/jpeg', 0.75);
+    }
+    return null;
+  },
+  toImg(url) { const im = new Image(); im.src = url; return im; },
+  async save(id, url) {
+    if (!url) return;
+    this.cache[id] = this.toImg(url);
+    const db = await this.open(); if (!db) return;
+    try { db.transaction('photos', 'readwrite').objectStore('photos').put(url, id); } catch (e) {}
+  },
+  // returns an <img> when ready (loads it in the background the first time)
+  get(id) {
+    if (!id) return null;
+    if (this.cache[id]) return this.cache[id].complete ? this.cache[id] : null;
+    if (!this.loading[id]) {
+      this.loading[id] = true;
+      this.open().then(db => {
+        if (!db) return;
+        const rq = db.transaction('photos').objectStore('photos').get(id);
+        rq.onsuccess = () => { if (rq.result) this.cache[id] = this.toImg(rq.result); };
+      });
+    }
+    return null;
+  },
+  async clear() {
+    this.cache = {}; this.loading = {};
+    const db = await this.open(); if (!db) return;
+    try { db.transaction('photos', 'readwrite').objectStore('photos').clear(); } catch (e) {}
+  },
+};
+function drawPolaroid(img, x, y, w, rot = 0, alpha = 1) {
+  const c = C2(), h = w * 0.75, pad = w * 0.05;
+  c.save(); c.globalAlpha *= alpha; c.translate(x, y); c.rotate(rot);
+  c.shadowColor = 'rgba(0,0,0,0.4)'; c.shadowBlur = w * 0.06; c.shadowOffsetY = w * 0.02;
+  c.fillStyle = '#fff'; c.fillRect(-w / 2 - pad, -h / 2 - pad, w + pad * 2, h + pad * 3.5);
+  c.shadowColor = 'transparent';
+  if (img) c.drawImage(img, -w / 2, -h / 2, w, h);
+  else { c.fillStyle = '#ccc'; c.fillRect(-w / 2, -h / 2, w, h); }
+  c.restore();
+}
 
 /* ============================================================
    INPUT — keyboard, Arduino and camera all end up here.
@@ -2857,6 +2925,10 @@ class PlayScene {
         break;
       case 'celebrate':
         this.pose = null;
+        if (!this.tutorial && Settings.photos) {
+          this.photo = Photos.capture();
+          if (this.photo) { this.flashT = millis(); Sfx.shutter(); }
+        }
         Sfx.fanfare(false);
         for (const p of this.players) { const P = Layout.panels[p]; burst(P.x + P.w / 2, P.y, 'confetti', 60, PAL.confetti, 0.5); }
         if (this.tutorial) {
@@ -3059,6 +3131,11 @@ class PlayScene {
       if (this.inPoseBreak() || this.pose) this.drawPosePrompt(P, t);
       if (this.stage === 'count' || (this.stage === 'song' && this.clock() < this.songStart)) this.drawCountdown(P);
       if (this.stage === 'say') this.drawSayIt(P, t);
+      if (this.stage === 'fist' && Settings.photos && !this.tutorial) {
+        drawCameraIcon(P.x + P.w * 0.18, P.y + P.h * 0.53, P.u * 9, true);
+        drawText('Smile!', P.x + P.w * 0.18, P.y + P.h * 0.53 + P.u * 7, P.u * 3.6, '#fff', { outline: rgba(PAL.ink), outlineW: P.u * 0.7 });
+      }
+      if (this.flashT) { const a = 1 - (millis() - this.flashT) / 500; if (a > 0) { const c = C2(); c.save(); c.fillStyle = `rgba(255,255,255,${a * 0.9})`; c.fillRect(P.x, P.y, P.w, P.h); c.restore(); } }
       Guide.draw(P, t, beat);
       C2().restore();
     }
@@ -3236,7 +3313,7 @@ function fmtDate(iso) { try { const d = new Date(iso); return `${d.getMonth() + 
 
 class MenuScene {
   constructor(page = 'main') {
-    this.page = page; this.idx = 0; this.t0 = millis(); this.lastMove = 0; this.scorePage = 0;
+    this.page = page; this.idx = 0; this.t0 = millis(); this.lastMove = 0; this.scorePage = 0; this.scoreFilter = 'all'; this.scoreSort = 'new';
     this.selectFlash = 0;
     this.welcomed = MenuScene.welcomed;
     if (!Music.playing || Music.mode !== 'menu' || Music.theme !== themeById(Settings.theme)) Music.play(themeById(Settings.theme), { mode: 'menu' });
@@ -3266,9 +3343,17 @@ class MenuScene {
         back,
       ];
       case 'scores': {
-        const it = [back];
-        if (History.list.length > this.perPage() * (this.scorePage + 1)) it.push({ id: 'older', label: 'Older', icon: drawTimerIcon, act: () => { this.scorePage++; } });
-        if (this.scorePage > 0) it.push({ id: 'newer', label: 'Newest', icon: drawTimerIcon, act: () => { this.scorePage = 0; } });
+        const lvls = ['all', 'easy', 'medium', 'hard'];
+        const lvlName = { all: 'All levels', easy: 'Level 1 - Steady', medium: 'Level 2 - Speedy', hard: 'Level 3 - Super fast' };
+        const it = [back,
+          { id: 'filter', label: lvlName[this.scoreFilter], icon: (x, y, s, t) => this.scoreFilter === 'all' ? drawTrophyIcon(x, y, s) : DIFF_ICON[this.scoreFilter](x, y, s, t),
+            act: () => { this.scoreFilter = lvls[(lvls.indexOf(this.scoreFilter) + 1) % 4]; this.scorePage = 0; } },
+          { id: 'sort', label: this.scoreSort === 'high' ? 'Highest first' : 'Newest first', icon: this.scoreSort === 'high' ? drawTrophyIcon : drawTimerIcon,
+            act: () => { this.scoreSort = this.scoreSort === 'high' ? 'new' : 'high'; this.scorePage = 0; } },
+        ];
+        const n = this.scoreRows().length;
+        if (n > this.perPage() * (this.scorePage + 1)) it.push({ id: 'older', label: 'More', icon: drawTimerIcon, act: () => { this.scorePage++; } });
+        else if (this.scorePage > 0) it.push({ id: 'newer', label: 'Back to top', icon: drawTimerIcon, act: () => { this.scorePage = 0; } });
         if (History.list.length) it.push({ id: 'erase', label: 'Erase history', icon: drawTrashIcon, act: () => this.go('confirm') });
         return it;
       }
@@ -3286,6 +3371,7 @@ class MenuScene {
           { id: 'cues', label: 'Voice cues', value: onoff(Settings.voiceCues), icon: (x, y, s) => drawMouthIcon(x, y, s, Settings.voiceCues), act: () => { Settings.voiceCues = !Settings.voiceCues; Settings.save(); } },
           { id: 'cb', label: 'Colorblind', value: onoff(Settings.colorblind), icon: (x, y, s) => drawEyeIcon(x, y, s, Settings.colorblind), act: () => { Settings.colorblind = !Settings.colorblind; Settings.save(); } },
           { id: 'cam', label: 'Mirror camera', value: onoff(Settings.cameraMirror), icon: (x, y, s) => drawCameraIcon(x, y, s, Settings.cameraMirror), act: () => { Settings.cameraMirror = !Settings.cameraMirror; Settings.save(); } },
+          { id: 'photo', label: 'Team photos', value: onoff(Settings.photos), icon: (x, y, s) => drawPolaroid(null, x, y - s * 0.05, s * 0.55, -0.12, Settings.photos ? 1 : 0.4), act: () => { Settings.photos = !Settings.photos; Settings.save(); } },
           { id: 'floor', label: 'Floor mode', value: onoff(Settings.floorMode), icon: (x, y, s) => drawFloorIcon(x, y, s, Settings.floorMode), act: () => toggleFloorMode() },
           { id: 'lag', label: 'Timing fix', value: (Settings.inputOffsetMs > 0 ? '+' : '') + Settings.inputOffsetMs + 'ms', icon: drawTimerIcon, act: cyc('inputOffsetMs', [0, 20, 40, 60, 80, 100, 120, -40, -20]) },
           { id: 'setup', label: 'Screen setup', icon: drawWrenchIcon, act: () => { calib.on = true; } },
@@ -3295,7 +3381,13 @@ class MenuScene {
     }
     return [back];
   }
-  perPage() { return 8; }
+  perPage() { return 5; }
+  scoreRows() {
+    let rows = History.list.slice().reverse();
+    if (this.scoreFilter !== 'all') rows = rows.filter(r => r.diff === this.scoreFilter);
+    if (this.scoreSort === 'high') rows.sort((a, b) => b.score - a.score);
+    return rows;
+  }
   go(page) { this.page = page; this.idx = 0; this.t0 = millis(); this.scorePage = page === 'scores' ? this.scorePage : 0; }
   previewTheme() {
     if (this.page === 'worlds') { const it = this.items()[this.idx]; if (it && THEMES.find(t => t.id === it.id)) return themeById(it.id); }
@@ -3340,12 +3432,12 @@ class MenuScene {
   // ---------- drawing ----------
   layout(P) {
     const items = this.items();
-    const top = P.y + P.h * (this.page === 'scores' ? 0.7 : this.page === 'main' ? 0.31 : 0.2);
+    const top = P.y + P.h * (this.page === 'scores' ? 0.64 : this.page === 'main' ? 0.31 : 0.2);
     const bottom = P.y + P.h * 0.9;
     const n = items.length;
     const ch = Math.min(P.u * 15, (bottom - top) / n * 0.88);
     const step = (bottom - top) / Math.max(n, 1);
-    return items.map((it, i) => ({ it, x: P.x + P.w * 0.08, y: top + step * i + (step - ch) / 2, w: P.w * 0.84, h: ch }));
+    return items.map((it, i) => ({ it, x: P.x + P.w * 0.05, y: top + step * i + (step - ch) / 2, w: P.w * 0.74, h: ch }));
   }
   draw(t) {
     const beat = Music.pulse(), mirror = Cams.rearLive, th = this.previewTheme();
@@ -3414,25 +3506,26 @@ class MenuScene {
     const fs = Math.min(h * 0.38, u * 6);
     const lx = x + h * 1.2;
     if (it.diff) {
-      drawText(it.label, lx + u * 1, cy - h * 0.16, fs, rgba(PAL.ink), { align: 'left' });
+      drawText(it.label, lx + u * 1, cy - h * 0.16, fitFontSize(it.label, w - h * 1.5 - u, fs * 0.9), rgba(PAL.ink), { align: 'left' });
       drawStarsRow(lx + u * 9, cy + h * 0.24, h * 0.13, DIFF_STARS[it.diff], 3, t);
       const best = History.best(it.diff, isTeam());
-      if (best) { drawTrophyIcon(x + w - h * 1.55, cy, h * 0.4); drawText(best.score.toLocaleString(), x + w - h * 1.3, cy, fs * 0.6, rgba(PAL.ink), { align: 'left' }); }
+      if (best) { drawTrophyIcon(lx + u * 22, cy + h * 0.24, h * 0.3); drawText(best.score.toLocaleString(), lx + u * 24, cy + h * 0.24, fs * 0.55, rgba(PAL.ink), { align: 'left' }); }
     } else {
       drawText(it.label, lx, cy, fs, rgba(PAL.ink), { align: 'left' });
-      if (it.value) drawText(it.value, x + w - h * (on ? 1.2 : 0.4), cy, fs * 0.85, rgba([90, 60, 180]), { align: 'right' });
-      if (it.checked) { c.save(); c.beginPath(); c.arc(x + w - h * (on ? 1.3 : 0.5), cy, h * 0.2, 0, TWO_PI); c.fillStyle = '#50d27a'; c.fill(); c.restore(); drawText('✓', x + w - h * (on ? 1.3 : 0.5), cy, h * 0.3, '#fff'); }
+      if (it.value) drawText(it.value, x + w - h * 0.4, cy, fs * 0.85, rgba([90, 60, 180]), { align: 'right' });
+      if (it.checked) { c.save(); c.beginPath(); c.arc(x + w - h * 0.5, cy, h * 0.2, 0, TWO_PI); c.fillStyle = '#50d27a'; c.fill(); c.restore(); drawText('✓', x + w - h * 0.5, cy, h * 0.3, '#fff'); }
     }
     if (on) {   // the hips guy fills up while you hold the pose
-      const fx = x + w - h * 0.5;
+      const fx = x + w + P.w * 0.11;
       const sel = Math.max(0, 1 - (millis() - this.selectFlash) / 300);
-      drawPoseFigure(fx, cy + h * 0.05, h * 0.95, 'hips', [255, 200, 40], Math.max(hipsProg, sel), sel > 0, t);
+      softGlow(fx, cy, h * 0.8, [255, 220, 100], 0.25 + hipsProg * 0.4);
+      drawPoseFigure(fx, cy + h * 0.05, Math.min(h * 1.1, P.w * 0.2), 'hips', [255, 200, 40], Math.max(hipsProg, sel), sel > 0, t);
     }
     r.hit = { x, y, w, h };
   }
   drawScores(P, t) {
     const u = P.u, c = C2();
-    let y = P.y + P.h * 0.215;
+    let y = P.y + P.h * 0.2;
     // best per difficulty
     for (const team of [false, true]) {
       const rowY = y + (team ? u * 8 : 0);
@@ -3440,28 +3533,37 @@ class MenuScene {
       else drawStarSymbol(P.x + u * 8, rowY, u * 2.8, playerCol(0), t);
       ['easy', 'medium', 'hard'].forEach((d, i) => {
         const bx = P.x + u * 16 + i * u * 27;
+        if (this.scoreFilter === d && !team) { c.save(); roundRectPath(c, bx - u * 1, y - u * 4, u * 26, u * 16, u * 3); c.fillStyle = 'rgba(255,230,120,0.25)'; c.fill(); c.restore(); }
         DIFF_ICON[d](bx + u * 3, rowY, u * 6, t);
         const b = History.best(d, team);
         drawText(b ? b.score.toLocaleString() : '—', bx + u * 8, rowY, u * 3.6, '#fff', { align: 'left', outline: rgba(PAL.ink), outlineW: u * 0.7 });
       });
     }
-    y += u * 14;
+    y += u * 13;
     // full history, newest first
-    const list = History.list.slice().reverse();
-    const per = this.perPage() - 1, start = this.scorePage * per;
+    const list = this.scoreRows();
+    const per = this.perPage(), start = this.scorePage * per;
     const rows = list.slice(start, start + per);
-    c.save(); roundRectPath(c, P.x + u * 3, y - u * 2, P.w - u * 6, per * u * 5 + u * 3, u * 3); c.fillStyle = 'rgba(15,8,35,0.55)'; c.fill(); c.restore();
-    if (!rows.length) drawText('Play a game to see your scores here!', P.x + P.w / 2, y + u * 8, u * 3.6, '#fff');
+    const RH = u * 7.2;
+    c.save(); roundRectPath(c, P.x + u * 3, y - u * 2, P.w - u * 6, per * RH + u * 2, u * 3); c.fillStyle = 'rgba(15,8,35,0.55)'; c.fill(); c.restore();
+    if (!rows.length) drawText(History.list.length ? 'No scores for this level yet!' : 'Play a game to see your scores here!', P.x + P.w / 2, y + u * 8, u * 3.6, '#fff');
     rows.forEach((r, i) => {
-      const ry = y + u * 2 + i * u * 5;
-      DIFF_ICON[r.diff] && DIFF_ICON[r.diff](P.x + u * 8, ry, u * 3.6, 0);
-      if (r.team) { drawStarSymbol(P.x + u * 13, ry, u * 1.6, playerCol(0), 0); drawSunSymbol(P.x + u * 16.5, ry, u * 1.6, playerCol(1), 0); }
-      else drawStarSymbol(P.x + u * 13, ry, u * 1.6, playerCol(0), 0);
-      drawStarsRow(P.x + u * 27, ry, u * 1.3, r.stars, 3, 0);
-      drawText(r.score.toLocaleString(), P.x + u * 37, ry, u * 3.4, r.newBest ? '#ffd23f' : '#fff', { align: 'left' });
-      drawText(fmtDate(r.date), P.x + P.w - u * 5, ry, u * 2.6, '#c9c0ff', { align: 'right', weight: 500 });
+      const ry = y + u * 1.8 + i * RH;
+      let x0 = P.x + u * 5;
+      if (r.photo) {
+        const img = Photos.get(r.id);
+        drawPolaroid(img, x0 + u * 3.6, ry - u * 0.3, u * 7.2, (i % 2 ? 0.06 : -0.06));
+      }
+      x0 += u * 10;
+      DIFF_ICON[r.diff] && DIFF_ICON[r.diff](x0 + u * 2, ry, u * 3.6, 0);
+      drawText(String(DIFF_STARS[r.diff] || ''), x0 + u * 5, ry, u * 2.6, rgba(DIFF_COL[r.diff] || [255, 255, 255]), { outline: rgba(PAL.ink), outlineW: u * 0.5 });
+      if (r.team) { drawStarSymbol(x0 + u * 8.5, ry, u * 1.5, playerCol(0), 0); drawSunSymbol(x0 + u * 11.5, ry, u * 1.5, playerCol(1), 0); }
+      else drawStarSymbol(x0 + u * 8.5, ry, u * 1.5, playerCol(0), 0);
+      drawStarsRow(x0 + u * 20, ry, u * 1.2, r.stars, 3, 0);
+      drawText(r.score.toLocaleString(), x0 + u * 28, ry, u * 3.4, r.newBest ? '#ffd23f' : '#fff', { align: 'left' });
+      drawText(fmtDate(r.date), P.x + P.w - u * 5, ry, u * 2.4, '#c9c0ff', { align: 'right', weight: 500 });
     });
-    if (History.list.length > per) drawText(`${start + 1}-${Math.min(start + per, list.length)} of ${list.length}`, P.x + P.w / 2, y + per * u * 5 + u * 2.6, u * 2.4, '#c9c0ff', { weight: 500 });
+    if (list.length > per) drawText(`${start + 1}-${Math.min(start + per, list.length)} of ${list.length}`, P.x + P.w / 2, y + per * RH + u * 1.6, u * 2.4, '#c9c0ff', { weight: 500 });
   }
   click(mx, my) {
     for (const p of activePlayers()) {
@@ -3507,7 +3609,10 @@ class ResultsScene {
     this.prevBest = prev ? prev.score : null;
     this.firstWin = !prev;
     this.newBest = !!prev && this.score > prev.score;
-    History.add({ date: new Date().toISOString(), diff: play.diff, team: this.team, theme: this.theme.id, score: this.score, stars: this.stars,
+    this.id = 'r' + Date.now();
+    this.photoImg = play.photo ? Photos.toImg(play.photo) : null;
+    if (play.photo) Photos.save(this.id, play.photo);
+    History.add({ id: this.id, photo: !!play.photo, date: new Date().toISOString(), diff: play.diff, team: this.team, theme: this.theme.id, score: this.score, stars: this.stars,
       acc: Math.round(this.acc * 100), ...tot, maxCombo: Math.max(...this.players.map(p => play.tracks[p].maxCombo)), newBest: this.newBest, words: play.words.join(' ') });
     Music.play(this.theme, { mode: 'menu' });
     this.starTimes = [0, 1, 2].map(i => 900 + i * 450);
@@ -3569,9 +3674,10 @@ class ResultsScene {
     const cu = constrain((e - 600) / 1800, 0, 1);
     const shown = Math.round(this.score * easeOutCubic(cu));
     drawText(shown.toLocaleString(), cx, P.y + P.h * 0.575, u * 10, '#fff', { outline: rgba(PAL.ink), outlineW: u * 1.6, shadow: true });
+    if (this.photoImg) drawPolaroid(this.photoImg.complete ? this.photoImg : null, P.x + P.w * 0.8, P.y + P.h * 0.6, u * 20, 0.08 + Math.sin(t) * 0.02, constrain((e - 1200) / 400, 0, 1));
     if (this.prevBest !== null) {
-      drawTrophyIcon(cx - u * 16, P.y + P.h * 0.635, u * 5);
-      drawText((this.newBest ? 'Old best ' : 'Best ') + this.prevBest.toLocaleString(), cx - u * 12, P.y + P.h * 0.635, u * 3.6, '#ffe9a8', { align: 'left', outline: rgba(PAL.ink), outlineW: u * 0.6 });
+      drawTrophyIcon(cx - u * 26, P.y + P.h * 0.635, u * 5);
+      drawText((this.newBest ? 'Old best ' : 'Best ') + this.prevBest.toLocaleString(), cx - u * 22, P.y + P.h * 0.635, u * 3.6, '#ffe9a8', { align: 'left', outline: rgba(PAL.ink), outlineW: u * 0.6 });
     }
     // what this player smashed (shown as star badges so non-readers get it)
     const tr = this.play.tracks[P.p];
@@ -3587,7 +3693,7 @@ class ResultsScene {
     if (e > 1800) {
       const its = this.items(), hips = Math.max(PoseDetector.progress(0, 'hips'), PoseDetector.progress(1, 'hips'));
       its.forEach((it, i) => {
-        const r = { it, x: P.x + P.w * 0.08, y: P.y + P.h * (0.8 + i * 0.075), w: P.w * 0.84, h: u * 11 };
+        const r = { it, x: P.x + P.w * 0.05, y: P.y + P.h * (0.8 + i * 0.075), w: P.w * 0.74, h: u * 11 };
         MenuScene.prototype.drawCard.call({ selectFlash: 0 }, P, r, i === this.idx, t, beat, hips);
         this.hits = this.hits || []; this.hits[i] = r.hit;
       });
