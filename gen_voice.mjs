@@ -8,7 +8,7 @@ import path from 'node:path';
 
 const VOICE_NAME = process.env.AFFIE_VOICE || 'Jessica';   // playful, young-sounding premade voice
 const MODEL = 'eleven_multilingual_v2';
-const SETTINGS = { stability: 0.35, similarity_boost: 0.75, style: 0.55, use_speaker_boost: true, speed: 1.05 };
+const SETTINGS = { stability: 0.3, similarity_boost: 0.75, style: 0.7, use_speaker_boost: true, speed: 0.95 };
 
 function readKey() {
   if (process.env.ELEVENLABS_API_KEY) return process.env.ELEVENLABS_API_KEY.trim();
