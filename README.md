@@ -31,5 +31,13 @@ Menu: every stomp moves down one item; hold hands-on-hips (or W / ↑, or click)
 
 Operator keys: Esc menu · Space skip ahead · H status panel · C screen setup · M mirror camera · O floor mode · K colorblind · B/N cycle cameras · V pose camera view · P connect Arduino · F fullscreen · 2 player 2 join/leave · R reset.
 
+## If poses don't register (press V)
+V opens the pose camera view: the camera picture, each player's skeleton in their colour (grey = someone not playing), green dots = keypoints used, red = too unsure, and live bars for hips / wide / fist (green = seen now, yellow = hold progress, ★ = the pose the game wants).
+- Only the upper body needs to be in view: shoulders, elbows and wrists. Hips are guessed when they're out of frame.
+- Light the players from the front; a bright window behind them makes the camera lose arms.
+- Put the pose camera about chest height, 2–3 m from the players, so both players' shoulders and raised hands fit in the picture.
+- Two players: each must stay on their own side of the dashed line in the V view.
+- The W and ↑ keys always work as a backup.
+
 ## Optional real music
 The music is built in (one high-energy synth track per world, notes follow the melody). To use an mp3 instead, upload it and add it to `AUDIO_FILES.music` in sketch.js with its BPM, e.g. `space: { file: 'music/space.mp3', bpm: 128, offsetMs: 0 }`.

@@ -41,9 +41,9 @@ const CONFIG = {
   DIFFICULTY: {
     // Every world plays a level at the same tempo (bpm), so a level is equally hard in every world.
     // Stomps are whole-body moves, so even Level 3 stays at about 2 stomps a second.
-    easy:   { name: 'Level 1 - Steady',     bpm: 88,  travel: 3.0, density: 'half', doubles: 0,    poseBreak: false, bars: 18, window: 1.6 },    // ~0.7 stomps/s
-    medium: { name: 'Level 2 - Speedy',     bpm: 110, travel: 2.0, density: 'mid',  doubles: 0,    poseBreak: false, bars: 24, window: 1.2 },    // ~1.2 stomps/s
-    hard:   { name: 'Level 3 - Super fast', bpm: 120, travel: 1.5, density: 'beat', doubles: 0.05, poseBreak: true,  bars: 28, window: 1.05 },   // ~2 stomps/s
+    easy:   { name: 'Level 1 - Steady',     bpm: 88,  travel: 3.0, density: 'sparse', doubles: 0,  poseBreak: false, bars: 18, window: 1.6 },    // fewest stomps, slowest
+    medium: { name: 'Level 2 - Speedy',     bpm: 100, travel: 2.3, density: 'mid',  doubles: 0,    poseBreak: false, bars: 22, window: 1.35 },   // more stomps, a bit faster
+    hard:   { name: 'Level 3 - Super fast', bpm: 116, travel: 1.6, density: 'beat', doubles: 0.03, poseBreak: true,  bars: 26, window: 1.1 },    // most stomps, fastest (still footable)
   },
   // timing windows in ms (multiplied by the difficulty's `window`)
   JUDGE: { perfect: 75, great: 140, good: 210 },
@@ -85,7 +85,7 @@ const CONFIG = {
 
   // ---- Camera mirror ----
   CAM_W: 640, CAM_H: 480,
-  FRONT_CAM_W: 320, FRONT_CAM_H: 240,
+  FRONT_CAM_W: 640, FRONT_CAM_H: 480,   // pose camera: higher res sees people standing farther back
   // Mirror view: the person standing on the left must show on the left board.
   // 'auto' = flip when the mirror camera faces the players (it is also the pose camera, or the only camera),
   // no flip when it is behind the players. Set true / false to force it.
@@ -95,8 +95,9 @@ const CONFIG = {
   // ---- Pose detection (front camera, ml5 bodyPose) ----
   USE_POSE_DETECTION: true,
   POSE_DETECT_EVERY_MS: 120,
-  HOLD_POSE_MS: 900,                 // how long to hold a pose to count / to select in the menu
-  KP_MIN_CONF: 0.25,
+  HOLD_POSE_MS: 800,                 // how long to hold a pose to count / to select in the menu
+  KP_MIN_CONF: 0.2,                  // keypoints below this confidence are ignored
+  POSE_GRACE_MS: 450,                // a pose that flickers off for less than this keeps its hold progress
   FRONT_SPLIT_X: 0.5,
   FRONT_SWAP_SIDES: false,
 
@@ -2537,7 +2538,7 @@ const Cams = {
 const POSE_NAMES = ['hips', 'wide', 'fist'];
 const PoseDetector = {
   model: null, ready: false, running: false, video: null, poses: [], status: 'off',
-  hold: [{}, {}], prog: [{}, {}], fired: [{}, {}], labels: [{}, {}], busy: false, lastRun: 0, ms: 0,
+  hold: [{}, {}], seen: [{}, {}], prog: [{}, {}], assigned: [null, null], fired: [{}, {}], labels: [{}, {}], busy: false, lastRun: 0, ms: 0,
   init() {
     if (!CONFIG.USE_POSE_DETECTION) { this.status = 'disabled in config'; return; }
     if (typeof ml5 === 'undefined') { this.status = 'ml5 not loaded (keys W / ↑ still work)'; return; }
@@ -2605,11 +2606,14 @@ const PoseDetector = {
         }
       }
     }
+    this.assigned = assigned;
     for (const p of [0, 1]) {
       const cls = assigned[p] ? classifyPose(assigned[p].m) : {};
       this.labels[p] = cls;
       for (const name of POSE_NAMES) {
-        if (cls[name] && wanted.includes(name)) {
+        if (cls[name]) this.seen[p][name] = now;
+        const on = cls[name] || (this.hold[p][name] && now - (this.seen[p][name] || 0) < CONFIG.POSE_GRACE_MS);
+        if (on && wanted.includes(name)) {
           if (!this.hold[p][name]) this.hold[p][name] = now;
           this.prog[p][name] = Math.min(1, (now - this.hold[p][name]) / CONFIG.HOLD_POSE_MS);
           if (this.prog[p][name] >= 1 && !this.fired[p][name]) {
@@ -2631,29 +2635,40 @@ function kpMap(pose) {
   }
   return m;
 }
+// Forgiving pose rules. Everything is measured in shoulder widths (sw), so distance to the camera doesn't matter.
+// Each pose has a backup rule that uses elbows, because wrists are the keypoints MoveNet loses most often.
 function classifyPose(m) {
   const ls = m.left_shoulder, rs = m.right_shoulder;
   const out = { hips: false, wide: false, fist: false };
   if (!ls || !rs) return out;
   const sw = Math.hypot(ls.x - rs.x, ls.y - rs.y);
-  if (sw < 15) return out;
+  if (sw < 12) return out;
   const cx = (ls.x + rs.x) / 2, shY = (ls.y + rs.y) / 2;
   const lw = m.left_wrist, rw = m.right_wrist, le = m.left_elbow, re = m.right_elbow;
   const lh = m.left_hip, rh = m.right_hip;
-  const outward = (pt, shoulder, extra) => Math.abs(pt.x - cx) > Math.abs(shoulder.x - cx) + sw * extra;
-  if (lw && rw) {
-    out.wide = outward(lw, ls, 0.75) && outward(rw, rs, 0.75) &&
-      Math.abs(lw.y - ls.y) < sw * 0.8 && Math.abs(rw.y - rs.y) < sw * 0.8;
-  }
-  if (lw && rw && le && re) {
-    const hipY = (lh && rh) ? (lh.y + rh.y) / 2 : shY + sw * 1.5;
-    const lhx = lh ? lh.x : ls.x, rhx = rh ? rh.x : rs.x;
-    const nearL = Math.hypot(lw.x - lhx, lw.y - hipY) < sw * 0.7;
-    const nearR = Math.hypot(rw.x - rhx, rw.y - hipY) < sw * 0.7;
-    out.hips = nearL && nearR && outward(le, ls, 0.1) && outward(re, rs, 0.1);
-  }
-  const up = w => w && w.y < Math.min(ls.y, rs.y) - sw * 0.7;
-  out.fist = up(lw) || up(rw);
+  // works with only the upper body in view: hips are optional. If they're missing (or implausible),
+  // estimate the hip line from the shoulders: a torso is about 1.4 shoulder widths long.
+  const okHip = h => h && h.y > shY + sw * 0.8;
+  const seenHips = [lh, rh].filter(okHip);
+  const hipY = seenHips.length ? seenHips.reduce((a, h) => a + h.y, 0) / seenHips.length : shY + sw * 1.4;
+  const torso = Math.max(sw * 0.8, hipY - shY);
+  const sideOut = (pt, sh) => Math.abs(pt.x - cx) - Math.abs(sh.x - cx);   // how far past the shoulder, sideways
+  // WIDE: both arms out to the sides, roughly shoulder height (wrist, or elbow if the wrist is lost)
+  const armOut = (w, e, sh) => (w && sideOut(w, sh) > sw * 0.5 && Math.abs(w.y - sh.y) < torso * 0.75) ||
+                              (!w && e && sideOut(e, sh) > sw * 0.35 && Math.abs(e.y - sh.y) < torso * 0.5);
+  out.wide = armOut(lw, le, ls) && armOut(rw, re, rs);
+  // HIPS: elbows bent out to the sides at belly height; wrists (if seen) near the hips and not raised
+  const akimbo = (e, w, sh) => {
+    if (!e) return false;
+    const elbowOut = sideOut(e, sh) > sw * (w ? 0.28 : 0.4) && e.y > shY + torso * 0.2 && e.y < hipY + torso * 0.25;
+    if (!elbowOut) return false;
+    if (!w) return true;
+    return w.y > shY + torso * 0.45 && w.y < hipY + torso * 0.45 && sideOut(w, sh) < sideOut(e, sh) + sw * 0.15;
+  };
+  out.hips = !out.wide && akimbo(le, lw, ls) && akimbo(re, rw, rs);
+  // FIST: one hand clearly above the shoulders (wrist, or the elbow if the wrist is lost)
+  const up = (w, e) => (w && w.y < Math.min(ls.y, rs.y) - sw * 0.45) || (!w && e && e.y < Math.min(ls.y, rs.y) - sw * 0.25);
+  out.fist = up(lw, le) || up(rw, re);
   return out;
 }
 
@@ -3028,9 +3043,10 @@ function buildChart(theme, diffKey, bpm, introBars, bars, melody, seed) {
     if (inPB(bar)) continue;
     const inTw = twist && bar >= twist.a && bar < twist.b;
     let steps;
-    if (inTw && tw.kind === 'shower') {
-      steps = D.density === 'beat' ? [0, 4, 6, 8, 12, 14] : [0, 4, 8, 12];
+    if (inTw && tw.kind === 'shower') {   // one step busier than the level's normal pattern
+      steps = D.density === 'sparse' ? [0, 8] : [0, 4, 8, 12];   // Level 3 gets extra monsters as pairs (below), never faster stomps
     }
+    else if (D.density === 'sparse') steps = bar % 2 ? [0, 8] : [0];   // Level 1: one or two stomps a bar
     else if (bar === 0 || bar % 8 === 7) steps = [0, 8];
     else if (D.density === 'half') steps = [0, 8];
     else if (D.density === 'mid') {   // beats 1 and 3, plus some 2 and 4 that follow the melody
@@ -3058,7 +3074,7 @@ function buildChart(theme, diffKey, bpm, introBars, bars, melody, seed) {
           if (tw.kind === 'slide') note.from = (lane + 1 + Math.floor(rnd() * 2)) % 3;
         }
         charts[p].push(note);
-        if (inTw && tw.kind === 'double' && s16 % 8 === 0) {
+        if (inTw && (tw.kind === 'double' || (tw.kind === 'shower' && D.density === 'beat')) && s16 % 8 === 0) {
           charts[p].push({ ...note, lane: (lane + 1 + Math.floor(rnd() * 2)) % 3, seed: rnd() * 100, label: '', dbl: true });
         }
         else if (D.doubles && s16 % 8 === 0 && bar % 8 !== 7 && rnd() < D.doubles) {
@@ -4206,19 +4222,61 @@ function drawCalibration() {
   lines.forEach((l, i) => drawText(l, 24, 30 + i * 20, 14, i ? '#fff' : '#ff0', { align: 'left', weight: 500 }));
 }
 
+// V = pose camera view: what the pose camera sees, the skeleton of each player, and which poses it reads.
+const SKELETON = [['left_shoulder', 'right_shoulder'], ['left_shoulder', 'left_elbow'], ['left_elbow', 'left_wrist'],
+  ['right_shoulder', 'right_elbow'], ['right_elbow', 'right_wrist'], ['left_shoulder', 'left_hip'], ['right_shoulder', 'right_hip'],
+  ['left_hip', 'right_hip'], ['left_hip', 'left_knee'], ['right_hip', 'right_knee'], ['left_knee', 'left_ankle'], ['right_knee', 'right_ankle']];
 function drawFrontDebug() {
-  const v = Cams.front; if (!v) return;
-  const w = width * 0.3, h = w * 0.75, x = 12, y = height - h - 12;
-  push(); translate(x + w, y); scale(-1, 1); image(v, 0, 0, w, h); pop();
-  const vw = v.elt.videoWidth || CONFIG.FRONT_CAM_W, vh = v.elt.videoHeight || CONFIG.FRONT_CAM_H;
+  const v = Cams.front;
+  const w = Math.min(width * 0.46, height * 0.62 / 0.75), h = w * 0.75, x = (width - w) / 2, y = height - h - 16;
   const c = C2(); c.save();
-  for (const pose of PoseDetector.poses) for (const k of pose.keypoints || []) {
-    if ((k.confidence ?? k.score ?? 0) < CONFIG.KP_MIN_CONF) continue;
-    c.beginPath(); c.arc(x + k.x / vw * w, y + k.y / vh * h, 4, 0, TWO_PI); c.fillStyle = '#0f0'; c.fill();
+  roundRectPath(c, x - 8, y - 70, w + 16, h + 78, 12); c.fillStyle = 'rgba(10,5,25,0.9)'; c.fill();
+  c.restore();
+  drawText(`POSE CAMERA (V to close) · ${PoseDetector.status}`, x, y - 54, 15, '#fff', { align: 'left', weight: 600 });
+  if (!v) { drawText('No pose camera. Press N to pick one.', x + w / 2, y + h / 2, 20, '#ff0'); return; }
+  push(); translate(x + w, y); scale(-1, 1); image(v, 0, 0, w, h); pop();   // shown like a mirror, same as the keypoints
+  const vw = v.elt.videoWidth || CONFIG.FRONT_CAM_W, vh = v.elt.videoHeight || CONFIG.FRONT_CAM_H;
+  const X = px => x + px / vw * w, Y = py => y + py / vh * h;
+  c.save();
+  // 2-player split line
+  if (activePlayers().length > 1) {
+    c.setLineDash([8, 6]); c.strokeStyle = 'rgba(255,255,255,0.7)'; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(x + w * CONFIG.FRONT_SPLIT_X, y); c.lineTo(x + w * CONFIG.FRONT_SPLIT_X, y + h); c.stroke(); c.setLineDash([]);
+  }
+  const A = PoseDetector.assigned || [];
+  for (const pose of PoseDetector.poses) {
+    const owner = A[0] && A[0].pose === pose ? 0 : A[1] && A[1].pose === pose ? 1 : -1;
+    const col = owner >= 0 ? rgba(playerCol(owner)) : 'rgba(180,180,180,0.7)';
+    const m = {}; for (const k of pose.keypoints || []) m[k.name] = k;
+    const conf = k => (k ? (k.confidence ?? k.score ?? 0) : 0);
+    c.lineCap = 'round';
+    for (const [a, b] of SKELETON) {
+      const ka = m[a], kb = m[b];
+      if (conf(ka) < CONFIG.KP_MIN_CONF || conf(kb) < CONFIG.KP_MIN_CONF) continue;
+      c.beginPath(); c.moveTo(X(ka.x), Y(ka.y)); c.lineTo(X(kb.x), Y(kb.y)); c.lineWidth = owner >= 0 ? 5 : 2; c.strokeStyle = col; c.stroke();
+    }
+    for (const k of pose.keypoints || []) {
+      const cf = conf(k);
+      c.beginPath(); c.arc(X(k.x), Y(k.y), cf >= CONFIG.KP_MIN_CONF ? 5 : 3, 0, TWO_PI);
+      c.fillStyle = cf >= CONFIG.KP_MIN_CONF ? '#3f6' : 'rgba(255,60,60,0.8)'; c.fill();   // green = used, red = too unsure
+    }
   }
   c.restore();
-  const L = PoseDetector.labels;
-  drawText(`P1: ${Object.keys(L[0]).filter(k => L[0][k]).join(',') || '-'}   P2: ${Object.keys(L[1]).filter(k => L[1][k]).join(',') || '-'}`, x + 8, y + 14, 14, '#ff0', { align: 'left', weight: 500 });
+  // per player: which poses it reads right now + hold progress
+  const wanted = scene && scene.posesWanted ? scene.posesWanted() : [];
+  for (const p of [0, 1]) {
+    const L = PoseDetector.labels[p] || {}, tx = x + p * w / 2;
+    const seen = A[p] ? 'seen' : 'not seen';
+    drawText(`${PLAYER_INFO[p].name}: ${seen}`, tx, y - 32, 14, rgba(playerCol(p)), { align: 'left', weight: 600 });
+    POSE_NAMES.forEach((n, i) => {
+      const bx = tx + i * (w / 6), on = !!L[n], pr = PoseDetector.progress(p, n);
+      const cc = C2(); cc.save(); roundRectPath(cc, bx, y - 22, w / 6 - 6, 16, 5);
+      cc.fillStyle = on ? 'rgba(60,200,90,0.9)' : 'rgba(255,255,255,0.12)'; cc.fill();
+      if (pr > 0) { roundRectPath(cc, bx, y - 22, (w / 6 - 6) * pr, 16, 5); cc.fillStyle = 'rgba(255,220,60,0.9)'; cc.fill(); }
+      cc.restore();
+      drawText(n + (wanted.includes(n) ? ' ★' : ''), bx + (w / 6 - 6) / 2, y - 13, 12, '#fff', { weight: 600 });
+    });
+  }
 }
 
 function drawHUD() {
