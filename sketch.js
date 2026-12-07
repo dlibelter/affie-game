@@ -95,7 +95,7 @@ const CONFIG = {
   // ---- Pose detection (front camera, ml5 bodyPose) ----
   USE_POSE_DETECTION: true,
   POSE_DETECT_EVERY_MS: 120,
-  POSE_STONES: [1],                  // power poses: each player also stands on this one stone (0 left, 1 middle, 2 right)
+  POSE_STONES: [0, 2],               // power poses: each player also stands on these 2 stones (0 left, 1 middle, 2 right). The only time 2 stones are used at once.
   TEXT_HOLD: 1.4,                    // Affie's speech bubbles stay up this much longer than the default, for reading
   HOLD_POSE_MS: 800,                 // how long to hold a pose to count / to select in the menu
   KP_MIN_CONF: 0.2,                  // keypoints below this confidence are ignored
@@ -2194,7 +2194,7 @@ const VOICE_LINES = {
   t_nice: 'Nice smash!', t_beat: "Now let's stomp to the music! Stomp right when they touch the circle for a perfect!",
   t_pose: 'Sometimes Affie asks for a pose. Stretch your arms out wide like this!', t_words: 'Every smash helps you build a power sentence!',
   t_done: "You're ready to play!",
-  pose_stones: 'Stand on the glowing stone, then strike the pose!',
+  pose_stones: 'Stand on the two glowing stones, then strike the pose!',
 };
 // affirmation sentences get their own voice lines too
 function affKey(words) { return 'aff_' + words.join(' ').toLowerCase().replace(/[^a-z]+/g, '_').replace(/^_|_$/g, ''); }
@@ -2639,7 +2639,7 @@ const PoseDetector = {
       this.labels[p] = cls;
       for (const name of POSE_NAMES) {
         if (cls[name]) this.seen[p][name] = now;
-        const gate = !(scene && scene.poseGate) || scene.poseGate(p);   // e.g. the pose stone stepped on
+        const gate = !(scene && scene.poseGate) || scene.poseGate(p);   // e.g. both pose stones stepped on
         const on = gate && (cls[name] || (this.hold[p][name] && now - (this.seen[p][name] || 0) < CONFIG.POSE_GRACE_MS));
         if (on && wanted.includes(name)) {
           if (!this.hold[p][name]) this.hold[p][name] = now;
@@ -3334,7 +3334,7 @@ class PlayScene {
   onPoseKey(p) { const pb = this.inPoseBreak(); if (pb) this.onPose(p, pb.pose); else if (this.pose) this.onPose(p, this.pose); }
   onPose(p, name) {
     if (!this.players.includes(p)) return;
-    if (!this.poseGate(p)) return;   // pose stone first
+    if (!this.poseGate(p)) return;   // both pose stones first
     const pb = this.inPoseBreak();
     if (pb && name === pb.pose) {
       const tr = this.tracks[p];
