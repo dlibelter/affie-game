@@ -2452,6 +2452,19 @@ const Arduino = {
       if (ports.length && !this.port.opened()) this.port.open(ports[0], CONFIG.SERIAL_BAUD);
     } catch (e) {}
   },
+  // Settings → Arduino: open Chrome's port picker (needs a click or key press, not a stomp or pose)
+  pick() {
+    if (!this.port) return;
+    if (this.port.opened()) return;
+    this.userClosed = false;
+    try { this.port.open(CONFIG.SERIAL_BAUD); } catch (e) {}
+  },
+  // short status for the Settings menu
+  menuValue() {
+    if (!this.port) return 'Use Chrome or Edge';
+    if (!this.port.opened()) return 'Not connected';
+    return this.lastLine ? 'Connected · ' + this.lastLine.slice(0, 12) : 'Connected';
+  },
   connect() {   // P: pick the port the first time, or close / reopen it
     if (!this.port) return;
     if (this.port.opened()) { this.userClosed = true; this.port.close(); }
@@ -3751,6 +3764,7 @@ class MenuScene {
           { id: 'voc', label: 'Voice', value: pct(Settings.voiceVol), icon: (x, y, s) => drawSpeakerIcon(x, y, s, Settings.voiceVol, '#ffb3cc'), act: () => { cyc('voiceVol', vols)(); Speech.say('cheer_1'); } },
           { id: 'cues', label: 'Voice cues', value: onoff(Settings.voiceCues), icon: (x, y, s) => drawMouthIcon(x, y, s, Settings.voiceCues), act: () => { Settings.voiceCues = !Settings.voiceCues; Settings.save(); } },
           { id: 'cb', label: 'Colorblind', value: onoff(Settings.colorblind), icon: (x, y, s) => drawEyeIcon(x, y, s, Settings.colorblind), act: () => { Settings.colorblind = !Settings.colorblind; Settings.save(); } },
+          { id: 'arduino', label: 'Arduino', value: Arduino.menuValue(), icon: drawWrenchIcon, act: () => Arduino.pick() },
           { id: 'posecam', label: 'Pose cam', value: Cams.shortLabel('front'), icon: (x, y, s) => drawCameraIcon(x, y, s, Cams.frontIdx >= 0), act: () => Cams.cycle('front') },
           { id: 'mirrorcam', label: 'Mirror cam', value: Cams.shortLabel('rear'), icon: (x, y, s) => drawCameraIcon(x, y, s, Cams.rearIdx >= 0), act: () => Cams.cycle('rear') },
           { id: 'flip', label: 'Flip mirror cam', value: onoff(Settings.flipMirror), icon: (x, y, s) => drawCameraIcon(x, y, s, Settings.flipMirror), act: () => { Settings.flipMirror = !Settings.flipMirror; Settings.save(); } },
