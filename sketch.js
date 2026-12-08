@@ -86,10 +86,6 @@ const CONFIG = {
   // ---- Camera mirror ----
   CAM_W: 640, CAM_H: 480,
   FRONT_CAM_W: 640, FRONT_CAM_H: 480,   // pose camera: higher res sees people standing farther back
-  // Mirror view: the person standing on the left must show on the left board.
-  // 'auto' = flip when the mirror camera faces the players (it is also the pose camera, or the only camera),
-  // no flip when it is behind the players. Set true / false to force it.
-  REAR_FLIP: 'auto',
   MIRROR_ART_OPACITY: 0.55,          // how strongly the theme art covers the camera mirror
 
   // ---- Pose detection (front camera, ml5 bodyPose) ----
@@ -2305,7 +2301,7 @@ const Mic = {
    ============================================================ */
 const Settings = {
   musicVol: 0.7, sfxVol: 0.85, voiceVol: 1, voiceCues: true, colorblind: false,
-  cameraMirror: true, floorMode: false, photos: true, theme: 'space', inputOffsetMs: 0,
+  cameraMirror: true, flipMirror: false, floorMode: false, photos: true, theme: 'space', inputOffsetMs: 0,
   gap: CONFIG.DEFAULT_GAP, boardAspect: 0.5, boardScale: 1, offX: 0, offY: 0, fitWindow: false,
   load() {
     try { Object.assign(this, JSON.parse(localStorage.getItem('affie2.settings') || '{}')); } catch (e) {}
@@ -2521,15 +2517,34 @@ const Cams = {
       navigator.mediaDevices.addEventListener('devicechange', () => { if (!this.front || !this.rear) setTimeout(() => this.init(), 800); });
     }
   },
-  // does the mirror camera look at the players' faces (then flip it like a mirror) or at their backs?
-  rearFacesPlayers() {
-    if (CONFIG.REAR_FLIP !== 'auto') return !!CONFIG.REAR_FLIP;
-    return this.devices.length <= 1 || this.rearIdx === this.frontIdx;
-  },
   label(which) {
     const i = which === 'rear' ? this.rearIdx : this.frontIdx;
     if (i < 0 || !this.devices[i]) return 'none';
     return (this.devices[i].label || `camera ${i + 1}`).slice(0, 34);
+  },
+  // short name for the settings menu, e.g. "Logitech BRIO" (drops the USB id at the end)
+  shortLabel(which) {
+    const i = which === 'rear' ? this.rearIdx : this.frontIdx;
+    if (i < 0 || !this.devices[i]) return 'Off';
+    const name = (this.devices[i].label || '').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i, '').trim();
+    return `${i + 1}/${this.devices.length} ` + (name || 'Camera');
+  },
+  // look for cameras plugged in since the start (keeps the current choices)
+  async refresh() {
+    if (!navigator.mediaDevices) return;
+    try {
+      const ids = { rear: this.devices[this.rearIdx]?.deviceId, front: this.devices[this.frontIdx]?.deviceId };
+      const all = await navigator.mediaDevices.enumerateDevices();
+      const vids = all.filter(d => d.kind === 'videoinput');
+      if (!vids.length || vids.every(d => !d.deviceId)) return;   // no permission yet: keep what we have
+      this.devices = vids;
+      for (const w of ['rear', 'front']) {
+        const k = w + 'Idx', i = vids.findIndex(d => d.deviceId === ids[w]);
+        if (i >= 0) this[k] = i;
+        else if (this[k] >= 0) { this[k] = Math.min(this[k], vids.length - 1); this.open(w); }   // its camera was unplugged
+      }
+      this.status = `${vids.length} camera(s) found`;
+    } catch (e) {}
   },
   open(which) {
     const idx = which === 'rear' ? this.rearIdx : this.frontIdx;
@@ -2799,7 +2814,7 @@ function drawMirrorFeed() {
   if (!Settings.cameraMirror || !v || !vw || v.elt.readyState < 2) return false;
   const sc = Math.max(A.w / vw, A.h / vh), w = vw * sc, h = vh * sc;
   push();
-  if (Cams.rearFacesPlayers()) { translate(A.x * 2 + A.w, 0); scale(-1, 1); }
+  if (Settings.flipMirror) { translate(A.x * 2 + A.w, 0); scale(-1, 1); }   // Settings → Flip mirror cam
   image(v, A.x + (A.w - w) / 2, A.y + (A.h - h) / 2, w, h);
   pop();
   Cams.rearLive = true;
@@ -3736,7 +3751,10 @@ class MenuScene {
           { id: 'voc', label: 'Voice', value: pct(Settings.voiceVol), icon: (x, y, s) => drawSpeakerIcon(x, y, s, Settings.voiceVol, '#ffb3cc'), act: () => { cyc('voiceVol', vols)(); Speech.say('cheer_1'); } },
           { id: 'cues', label: 'Voice cues', value: onoff(Settings.voiceCues), icon: (x, y, s) => drawMouthIcon(x, y, s, Settings.voiceCues), act: () => { Settings.voiceCues = !Settings.voiceCues; Settings.save(); } },
           { id: 'cb', label: 'Colorblind', value: onoff(Settings.colorblind), icon: (x, y, s) => drawEyeIcon(x, y, s, Settings.colorblind), act: () => { Settings.colorblind = !Settings.colorblind; Settings.save(); } },
-          { id: 'cam', label: 'Mirror camera', value: onoff(Settings.cameraMirror), icon: (x, y, s) => drawCameraIcon(x, y, s, Settings.cameraMirror), act: () => { Settings.cameraMirror = !Settings.cameraMirror; Settings.save(); } },
+          { id: 'posecam', label: 'Pose cam', value: Cams.shortLabel('front'), icon: (x, y, s) => drawCameraIcon(x, y, s, Cams.frontIdx >= 0), act: () => Cams.cycle('front') },
+          { id: 'mirrorcam', label: 'Mirror cam', value: Cams.shortLabel('rear'), icon: (x, y, s) => drawCameraIcon(x, y, s, Cams.rearIdx >= 0), act: () => Cams.cycle('rear') },
+          { id: 'flip', label: 'Flip mirror cam', value: onoff(Settings.flipMirror), icon: (x, y, s) => drawCameraIcon(x, y, s, Settings.flipMirror), act: () => { Settings.flipMirror = !Settings.flipMirror; Settings.save(); } },
+          { id: 'cam', label: 'Show mirror', value: onoff(Settings.cameraMirror), icon: (x, y, s) => drawCameraIcon(x, y, s, Settings.cameraMirror), act: () => { Settings.cameraMirror = !Settings.cameraMirror; Settings.save(); } },
           { id: 'photo', label: 'Team photos', value: onoff(Settings.photos), icon: (x, y, s) => drawPolaroid(null, x, y - s * 0.05, s * 0.55, -0.12, Settings.photos ? 1 : 0.4), act: () => { Settings.photos = !Settings.photos; Settings.save(); } },
           { id: 'floor', label: 'Floor mode', value: onoff(Settings.floorMode), icon: (x, y, s) => drawFloorIcon(x, y, s, Settings.floorMode), act: () => toggleFloorMode() },
           { id: 'lag', label: 'Timing fix', value: (Settings.inputOffsetMs > 0 ? '+' : '') + Settings.inputOffsetMs + 'ms', icon: drawTimerIcon, act: cyc('inputOffsetMs', [0, 20, 40, 60, 80, 100, 120, -40, -20]) },
@@ -3754,7 +3772,7 @@ class MenuScene {
     if (this.scoreSort === 'high') rows.sort((a, b) => b.score - a.score);
     return rows;
   }
-  go(page) { this.page = page; this.idx = 0; this.t0 = millis(); this.scorePage = page === 'scores' ? this.scorePage : 0; }
+  go(page) { if (page === 'settings') Cams.refresh(); this.page = page; this.idx = 0; this.t0 = millis(); this.scorePage = page === 'scores' ? this.scorePage : 0; }
   previewTheme() {
     if (this.page === 'worlds') { const it = this.items()[this.idx]; if (it && THEMES.find(t => t.id === it.id)) return themeById(it.id); }
     return themeById(Settings.theme);
@@ -3878,7 +3896,7 @@ class MenuScene {
       if (best) { drawTrophyIcon(lx + u * 22, cy + h * 0.24, h * 0.3); drawText(best.score.toLocaleString(), lx + u * 24, cy + h * 0.24, fs * 0.55, rgba(PAL.ink), { align: 'left' }); }
     } else {
       drawText(it.label, lx, cy, fs, rgba(PAL.ink), { align: 'left' });
-      if (it.value) drawText(it.value, x + w - h * 0.4, cy, fs * 0.85, rgba([90, 60, 180]), { align: 'right' });
+      if (it.value) drawText(it.value, x + w - h * 0.4, cy, fitFontSize(it.value, w * 0.5, fs * 0.85), rgba([90, 60, 180]), { align: 'right' });
       if (it.checked) { c.save(); c.beginPath(); c.arc(x + w - h * 0.5, cy, h * 0.2, 0, TWO_PI); c.fillStyle = '#50d27a'; c.fill(); c.restore(); drawText('✓', x + w - h * 0.5, cy, h * 0.3, '#fff'); }
     }
     if (on) {   // the hips guy fills up while you hold the pose
