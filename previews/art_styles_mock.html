@@ -1,0 +1,143 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0;background:#111">
+<canvas id="c" width="1800" height="760"></canvas>
+<script>
+const cv=document.getElementById('c'), c=cv.getContext('2d');
+const TAU=Math.PI*2;
+function rnd(s){return()=>{s=(s*16807)%2147483647;return s/2147483647;}}
+// ---- shapes ----
+function beanPath(x,y,w,h){ // Affie body: soft gumdrop
+  c.beginPath(); c.moveTo(x-w*0.5,y);
+  c.bezierCurveTo(x-w*0.55,y-h*0.75,x-w*0.25,y-h*1.02,x,y-h);
+  c.bezierCurveTo(x+w*0.25,y-h*1.02,x+w*0.55,y-h*0.75,x+w*0.5,y);
+  c.quadraticCurveTo(x,y+h*0.12,x-w*0.5,y); c.closePath();
+}
+function rockPath(x,y,r,seed){ const R=rnd(seed); const n=9, pts=[];
+  for(let i=0;i<n;i++){const a=i/n*TAU-Math.PI/2, k=0.82+R()*0.25; pts.push([x+Math.cos(a)*r*k*1.08,y+Math.sin(a)*r*k]);}
+  c.beginPath(); for(let i=0;i<n;i++){const p=pts[i],q=pts[(i+1)%n]; const m=[(p[0]+q[0])/2,(p[1]+q[1])/2]; if(!i) c.moveTo(m[0],m[1]); else c.quadraticCurveTo(p[0],p[1],m[0],m[1]);}
+  const p=pts[0],q=pts[1]; c.quadraticCurveTo(p[0],p[1],(p[0]+q[0])/2,(p[1]+q[1])/2); c.closePath(); }
+function text(t,x,y,size,col,o={}){c.save();c.font=`${o.w||800} ${size}px ${o.f||'Arial Rounded MT Bold, Trebuchet MS, sans-serif'}`;c.textAlign=o.a||'center';c.textBaseline='middle';
+  if(o.stroke){c.lineJoin='round';c.lineWidth=o.sw||size*0.18;c.strokeStyle=o.stroke;c.strokeText(t,x,y);} c.fillStyle=col;c.fillText(t,x,y);c.restore();}
+function panelBG(x,w,f){c.save();c.beginPath();c.rect(x,0,w,760);c.clip();f();c.restore();}
+
+// ================= A: BOLD STICKER =================
+function styleA(ox){
+  const W=600; panelBG(ox,W,()=>{
+    c.fillStyle='#ffcf3f'; c.fillRect(ox,0,W,760);
+    // halftone dots
+    c.fillStyle='rgba(255,120,60,0.35)'; for(let y=0;y<760;y+=22) for(let x=0;x<W;x+=22){const r=3+6*(y/760); c.beginPath(); c.arc(ox+x+(y/22%2)*11,y,r,0,TAU); c.fill();}
+    // ground stripe
+    c.fillStyle='#ff6b3d'; c.fillRect(ox,600,W,160);
+  });
+  const INK='#1a1030';
+  const sticker=(pathFn,fill,shadow,lw=10)=>{
+    c.save(); pathFn(); c.lineJoin='round'; c.lineWidth=lw*3.2; c.strokeStyle='#fff'; c.stroke(); // white sticker rim
+    pathFn(); c.fillStyle=fill; c.fill();
+    c.save(); pathFn(); c.clip(); shadow(); c.restore();
+    pathFn(); c.lineWidth=lw; c.strokeStyle=INK; c.stroke(); c.restore();
+  };
+  // Affie
+  const ax=ox+190, ay=600;
+  // sprout
+  c.save(); c.lineCap='round'; c.lineWidth=24; c.strokeStyle='#fff'; c.beginPath(); c.moveTo(ax,ay-245); c.lineTo(ax+10,ay-305); c.stroke();
+  c.lineWidth=10; c.strokeStyle=INK; c.stroke(); c.restore();
+  sticker(()=>{c.beginPath(); c.ellipse(ax+45,ay-310,38,18,-0.4,0,TAU);}, '#3ddc84', ()=>{c.fillStyle='#1fa863'; c.fillRect(ax,ay-310,90,40);});
+  sticker(()=>{c.beginPath(); c.ellipse(ax-25,ay-312,30,15,0.5,0,TAU);}, '#3ddc84', ()=>{c.fillStyle='#1fa863'; c.fillRect(ax-60,ay-312,70,40);});
+  sticker(()=>beanPath(ax,ay,280,250), '#35e0c8', ()=>{ // hard cel shadow crescent
+    c.fillStyle='#16a89a'; c.beginPath(); c.ellipse(ax+70,ay-60,170,170,0,0,TAU); c.ellipse(ax+20,ay-120,170,170,0,0,TAU,true); c.fill('evenodd');
+    c.fillStyle='rgba(255,255,255,0.9)'; c.beginPath(); c.ellipse(ax-70,ay-190,28,14,-0.6,0,TAU); c.fill(); });
+  // face: tall ovals
+  for(const k of[-1,1]){ c.fillStyle=INK; c.beginPath(); c.ellipse(ax+k*42,ay-140,15,26,0,0,TAU); c.fill(); c.fillStyle='#fff'; c.beginPath(); c.arc(ax+k*42+5,ay-150,6,0,TAU); c.fill(); }
+  c.fillStyle='#ff6fa0'; for(const k of[-1,1]){c.beginPath(); c.ellipse(ax+k*80,ay-100,18,10,0,0,TAU); c.fill();}
+  c.lineCap='round'; c.lineWidth=9; c.strokeStyle=INK; c.beginPath(); c.arc(ax,ay-112,22,0.2*Math.PI,0.8*Math.PI); c.stroke();
+  // stubby arms
+  for(const k of[-1,1]) sticker(()=>{c.beginPath(); c.ellipse(ax+k*150,ay-90,34,20,k*0.7,0,TAU);}, '#35e0c8', ()=>{});
+  // Monster: asteroid
+  const mx=ox+440, my=470;
+  sticker(()=>rockPath(mx,my,105,7), '#9b8cff', ()=>{c.fillStyle='#6a58d8'; c.beginPath(); c.ellipse(mx+60,my+50,130,120,0,0,TAU); c.ellipse(mx+20,my+10,130,120,0,0,TAU,true); c.fill('evenodd');
+    c.fillStyle='#6a58d8'; for(const [dx,dy,r] of [[-55,40,16],[60,-45,12],[-20,-70,9]]){c.beginPath(); c.arc(mx+dx,my+dy,r,0,TAU); c.fill();}});
+  // angry face
+  for(const k of[-1,1]){ c.fillStyle='#fff'; c.beginPath(); c.ellipse(mx+k*35,my-5,20,22,0,0,TAU); c.fill(); c.lineWidth=7; c.strokeStyle=INK; c.stroke();
+    c.fillStyle=INK; c.beginPath(); c.arc(mx+k*30,my+2,9,0,TAU); c.fill();
+    c.lineWidth=12; c.beginPath(); c.moveTo(mx+k*62,my-42); c.lineTo(mx+k*12,my-22); c.stroke(); }
+  c.lineWidth=9; c.beginPath(); c.moveTo(mx-30,my+50); c.lineTo(mx-12,my+40); c.lineTo(mx+5,my+50); c.lineTo(mx+22,my+40); c.lineTo(mx+34,my+48); c.stroke();
+  // sign
+  sticker(()=>{c.beginPath(); c.roundRect(mx-80,my-205,160,62,16);}, '#fff', ()=>{});
+  text("I can't",mx,my-173,34,INK,{w:900});
+  // label
+  text('A · BOLD STICKER',ox+300,60,34,INK,{stroke:'#fff',sw:10});
+  text('thick ink lines · hard cel shadows · white sticker rim',ox+300,100,18,INK,{w:700});
+}
+
+// ================= B: NEON PULSE =================
+function styleB(ox){
+  const W=600; panelBG(ox,W,()=>{
+    const g=c.createLinearGradient(0,0,0,760); g.addColorStop(0,'#0b0630'); g.addColorStop(1,'#25105a'); c.fillStyle=g; c.fillRect(ox,0,W,760);
+    // grid floor
+    c.strokeStyle='rgba(255,60,200,0.5)'; c.lineWidth=2;
+    for(let i=-8;i<=8;i++){c.beginPath(); c.moveTo(ox+300+i*20,430); c.lineTo(ox+300+i*120,760); c.stroke();}
+    for(let k=0;k<7;k++){const y=430+Math.pow(k/6,2)*330; c.beginPath(); c.moveTo(ox,y); c.lineTo(ox+W,y); c.stroke();}
+    // floating shapes
+    c.globalAlpha=0.6; c.strokeStyle='#38f0ff'; c.lineWidth=5; c.beginPath(); c.arc(ox+90,150,40,0,TAU); c.stroke();
+    c.fillStyle='#ffe14d'; c.beginPath(); c.moveTo(ox+520,120); c.lineTo(ox+560,190); c.lineTo(ox+480,190); c.closePath(); c.fill(); c.globalAlpha=1;
+  });
+  const glow=(pathFn,g1,g2,rim)=>{ c.save(); c.shadowColor=rim; c.shadowBlur=40; pathFn();
+    const b=c.createLinearGradient(0,320,0,620); b.addColorStop(0,g1); b.addColorStop(1,g2); c.fillStyle=b; c.fill();
+    c.shadowBlur=18; c.lineWidth=7; c.strokeStyle=rim; pathFn(); c.stroke(); c.restore(); };
+  const ax=ox+190, ay=610;
+  c.save(); c.shadowColor='#7dff9a'; c.shadowBlur=20; c.lineCap='round'; c.lineWidth=10; c.strokeStyle='#7dff9a'; c.beginPath(); c.moveTo(ax,ay-245); c.lineTo(ax+8,ay-300); c.stroke();
+  c.fillStyle='#7dff9a'; c.beginPath(); c.ellipse(ax+40,ay-305,34,15,-0.4,0,TAU); c.fill(); c.beginPath(); c.ellipse(ax-22,ay-308,26,12,0.5,0,TAU); c.fill(); c.restore();
+  glow(()=>beanPath(ax,ay,280,250),'#4dfff0','#7a3cff','#b8fff9');
+  // geometric face: capsule eyes, triangle mouth
+  c.fillStyle='#fff'; for(const k of[-1,1]){c.beginPath(); c.roundRect(ax+k*42-11,ay-170,22,48,11); c.fill();}
+  c.fillStyle='#ff4fd8'; c.beginPath(); c.moveTo(ax-24,ay-108); c.lineTo(ax+24,ay-108); c.lineTo(ax,ay-82); c.closePath(); c.fill();
+  c.fillStyle='rgba(255,79,216,0.6)'; for(const k of[-1,1]){c.beginPath(); c.arc(ax+k*85,ay-100,14,0,TAU); c.fill();}
+  // monster: glowing hex-rock
+  const mx=ox+440, my=470;
+  glow(()=>{c.beginPath(); for(let i=0;i<6;i++){const a=i/6*TAU+0.3; const r=110; const px=mx+Math.cos(a)*r, py=my+Math.sin(a)*r*0.95; i?c.lineTo(px,py):c.moveTo(px,py);} c.closePath();},'#ff3d7f','#ff9b2f','#ffd0e4');
+  c.fillStyle='#fff'; for(const k of[-1,1]){c.save(); c.translate(mx+k*36,my-5); c.rotate(k*0.35); c.beginPath(); c.roundRect(-18,-9,36,18,9); c.fill(); c.restore();}
+  c.fillStyle='#1b0b3a'; c.beginPath(); c.roundRect(mx-34,my+38,68,14,7); c.fill();
+  // neon sign
+  c.save(); c.shadowColor='#ffe14d'; c.shadowBlur=24; c.strokeStyle='#ffe14d'; c.lineWidth=5; c.beginPath(); c.roundRect(mx-85,my-210,170,60,30); c.stroke(); c.restore();
+  text("I can't",mx,my-180,34,'#fff7c0',{w:900});
+  text('B · NEON PULSE',ox+300,60,34,'#fff',{stroke:'#ff2fb0',sw:8});
+  text('Just Shapes & Beats energy · no outlines · glowing rims · geometric faces',ox+300,100,17,'#d8c9ff',{w:700});
+}
+
+// ================= C: RISO CUTOUT =================
+function styleC(ox){
+  const W=600; panelBG(ox,W,()=>{
+    c.fillStyle='#f6ecd8'; c.fillRect(ox,0,W,760);
+    const R=rnd(3); for(let i=0;i<9000;i++){c.fillStyle=`rgba(80,60,40,${R()*0.08})`; c.fillRect(ox+R()*W,R()*760,2,2);} // paper grain
+    c.fillStyle='rgba(0,170,160,0.55)'; c.fillRect(ox,600,W,160);
+    c.fillStyle='rgba(255,72,140,0.5)'; c.beginPath(); c.arc(ox+500,170,70,0,TAU); c.fill();
+  });
+  const INK='#1d1a2e';
+  // misregistered print: colour shape offset, then brush line on top
+  const riso=(pathFn,col,off=[10,8])=>{ c.save(); c.translate(off[0],off[1]); pathFn(); c.fillStyle=col; c.globalCompositeOperation='multiply'; c.fill(); c.restore();
+    // halftone shade inside
+    c.save(); c.translate(off[0],off[1]); pathFn(); c.clip(); c.fillStyle='rgba(30,20,60,0.25)'; for(let y=300;y<700;y+=12) for(let x=ox;x<ox+600;x+=12){c.beginPath(); c.arc(x+(y/12%2)*6,y,Math.max(0,(x-ox-150)/120),0,TAU); c.fill();} c.restore();
+    c.save(); pathFn(); c.lineJoin='round'; c.lineCap='round'; c.lineWidth=8; c.strokeStyle=INK; c.stroke(); c.restore(); };
+  const ax=ox+190, ay=600;
+  c.lineCap='round'; c.lineWidth=8; c.strokeStyle=INK; c.beginPath(); c.moveTo(ax,ay-248); c.quadraticCurveTo(ax-6,ay-280,ax+8,ay-305); c.stroke();
+  riso(()=>{c.beginPath(); c.ellipse(ax+42,ay-312,36,16,-0.4,0,TAU);},'rgba(255,214,0,0.9)',[6,5]);
+  riso(()=>{c.beginPath(); c.ellipse(ax-22,ay-312,28,13,0.5,0,TAU);},'rgba(255,214,0,0.9)',[6,5]);
+  riso(()=>beanPath(ax,ay,280,250),'rgba(0,175,165,0.85)');
+  // face: simple ink marks
+  c.fillStyle=INK; for(const k of[-1,1]){c.beginPath(); c.arc(ax+k*40,ay-140,12,0,TAU); c.fill();}
+  c.fillStyle='rgba(255,72,140,0.7)'; for(const k of[-1,1]){c.beginPath(); c.ellipse(ax+k*78+6,ay-104,20,11,0,0,TAU); c.fill();}
+  c.lineWidth=7; c.beginPath(); c.moveTo(ax-18,ay-112); c.quadraticCurveTo(ax,ay-92,ax+18,ay-112); c.stroke();
+  c.lineWidth=7; for(const k of[-1,1]){c.beginPath(); c.moveTo(ax+k*135,ay-110); c.quadraticCurveTo(ax+k*175,ay-120,ax+k*170,ay-160); c.stroke();}
+  const mx=ox+440, my=470;
+  riso(()=>rockPath(mx,my,105,7),'rgba(255,72,140,0.85)',[12,-6]);
+  c.fillStyle='#fff'; for(const k of[-1,1]){c.beginPath(); c.arc(mx+k*35,my-2,20,0,TAU); c.fill(); c.lineWidth=6; c.strokeStyle=INK; c.stroke(); c.fillStyle=INK; c.beginPath(); c.arc(mx+k*30,my+4,8,0,TAU); c.fill(); c.fillStyle='#fff';}
+  c.lineWidth=10; c.strokeStyle=INK; for(const k of[-1,1]){c.beginPath(); c.moveTo(mx+k*60,my-40); c.lineTo(mx+k*14,my-24); c.stroke();}
+  c.lineWidth=7; c.beginPath(); c.moveTo(mx-28,my+52); c.quadraticCurveTo(mx,my+30,mx+28,my+52); c.stroke();
+  // torn paper tag
+  c.save(); c.translate(mx,my-180); c.rotate(-0.06); c.fillStyle='#fffaf0'; c.beginPath(); c.moveTo(-85,-30); for(let x=-85;x<=85;x+=10) c.lineTo(x,-30+(x/10%2?4:-3)); c.lineTo(85,30); for(let x=85;x>=-85;x-=10) c.lineTo(x,30+(x/10%2?3:-4)); c.closePath(); c.fill(); c.lineWidth=5; c.strokeStyle=INK; c.stroke(); c.restore();
+  text("I can't",mx,my-180,34,INK,{w:900,f:'Georgia, serif'});
+  text('C · RISO CUTOUT',ox+300,60,34,INK,{w:900,f:'Georgia, serif'});
+  text('printed-paper look · offset colour · brush ink lines · halftone shading',ox+300,100,17,INK,{w:700});
+}
+styleA(0); styleB(600); styleC(1200);
+c.fillStyle='#111'; c.fillRect(598,0,4,760); c.fillRect(1198,0,4,760);
+</script></body></html>

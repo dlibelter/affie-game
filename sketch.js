@@ -42,8 +42,8 @@ const CONFIG = {
     // Every world plays a level at the same tempo (bpm), so a level is equally hard in every world.
     // Stomps are whole-body moves, so even Level 3 stays at about 2 stomps a second.
     easy:   { name: 'Level 1 - Steady',     bpm: 80,  travel: 3.6, density: 'sparse', doubles: 0,  poseBreak: false, bars: 18, window: 1.6 },    // fewest stomps, slowest
-    medium: { name: 'Level 2 - Speedy',     bpm: 92,  travel: 2.8, density: 'mid',  doubles: 0.2,  poseBreak: false, bars: 22, window: 1.35 },   // more stomps, a bit faster
-    hard:   { name: 'Level 3 - Super fast', bpm: 116, travel: 1.6, density: 'beat', doubles: 0.12, poseBreak: [[0.25, 'fist'], [0.5, 'wide'], [0.86, 'hips']], bars: 26, window: 1.1 },    // most stomps, fastest (still footable)
+    medium: { name: 'Level 2 - Speedy',     bpm: 92,  travel: 2.8, density: 'mid',  doubles: 0,  poseBreak: false, bars: 22, window: 1.35 },   // more stomps, a bit faster
+    hard:   { name: 'Level 3 - Super fast', bpm: 116, travel: 1.6, density: 'beat', doubles: 0, poseBreak: [[0.25, 'fist'], [0.5, 'wide'], [0.86, 'hips']], bars: 26, window: 1.1 },    // most stomps, fastest (still footable)
   },
   // timing windows in ms (multiplied by the difficulty's `window`)
   JUDGE: { perfect: 75, great: 140, good: 210 },
@@ -86,16 +86,11 @@ const CONFIG = {
   // ---- Camera mirror ----
   CAM_W: 640, CAM_H: 480,
   FRONT_CAM_W: 640, FRONT_CAM_H: 480,   // pose camera: higher res sees people standing farther back
-  // Mirror view: the person standing on the left must show on the left board.
-  // 'auto' = flip when the mirror camera faces the players (it is also the pose camera, or the only camera),
-  // no flip when it is behind the players. Set true / false to force it.
-  REAR_FLIP: 'auto',
   MIRROR_ART_OPACITY: 0.55,          // how strongly the theme art covers the camera mirror
 
   // ---- Pose detection (front camera, ml5 bodyPose) ----
   USE_POSE_DETECTION: true,
   POSE_DETECT_EVERY_MS: 120,
-  POSE_STONES: [0, 2],               // power poses: each player also stands on these 2 stones (0 left, 1 middle, 2 right)
   TEXT_HOLD: 1.4,                    // Affie's speech bubbles stay up this much longer than the default, for reading
   HOLD_POSE_MS: 800,                 // how long to hold a pose to count / to select in the menu
   KP_MIN_CONF: 0.2,                  // keypoints below this confidence are ignored
@@ -113,6 +108,7 @@ const CONFIG = {
 
   // ---- Misc ----
   SERIAL_BAUD: 9600,
+  ONE_STONE_MS: 120,                 // one stone at a time: a 2nd stone by the same player within this many ms is ignored
   MENU_IDLE_P2_MS: 90000,            // player 2 leaves after this long idle in the menu
   RESULTS_AUTO_MENU_MS: 45000,
 };
@@ -1569,7 +1565,7 @@ function themeById(id) { return THEMES.find(t => t.id === id) || THEMES[0]; }
      turbo   - monsters zoom in faster for a few bars
      pose    - a pose break (pose: 'wide' | 'fist' | 'hips') for bonus points
      wobble  - monsters sway side to side, then settle into their lane
-     double  - pairs of monsters land together (stomp two at once)
+     double  - twice as many treats, one after another (still one stone at a time)
      slide   - monsters start in one lane and slide into another
    ============================================================ */
 const THEME_CONTENT = {
@@ -1596,7 +1592,7 @@ const THEME_CONTENT = {
   candy: {
     affirmations: [['I am', 'sweet', 'and kind'], ['I share', 'my', 'smiles'], ['I make', 'today', 'sweet'], ['I am', 'a good', 'friend']],
     team: [['We are', 'sweet', 'friends'], ['We share', 'and', 'take turns'], ['We make', 'each other', 'smile']],
-    twist: { kind: 'double', name: 'DOUBLE TREATS!', line: 'Double treats! Stomp two at once!', col: [255, 120, 200] },
+    twist: { kind: 'double', name: 'DOUBLE TREATS!', line: 'Double treats! Twice the stomps!', col: [255, 120, 200] },
   },
   snow: {
     affirmations: [['I am', 'cool', 'and calm'], ['I can', 'keep', 'trying'], ['I am', 'special like', 'a snowflake'], ['I warm', 'hearts with', 'kindness']],
@@ -1816,22 +1812,6 @@ function drawLaneSymbol(x, y, r, lane, col) {
   else { c.moveTo(x + r, y); c.lineTo(x - r * 0.7, y - r * 0.85); c.lineTo(x - r * 0.7, y + r * 0.85); }
   c.closePath(); c.fillStyle = col; c.fill(); c.lineWidth = Math.max(1, r * 0.18); c.strokeStyle = rgba(PAL.ink); c.stroke();
   c.restore();
-}
-
-// a flat stepping stone (power-pose stones). Lit = stepped on.
-function drawPoseStone(x, y, r, on, col, t) {
-  const c = C2(); c.save();
-  if (on) softGlow(x, y, r * 2.2, col, 0.6);
-  c.translate(x, y); c.scale(1, 0.62);
-  c.beginPath(); c.ellipse(0, r * 0.22, r, r, 0, 0, TWO_PI); c.fillStyle = on ? rgba(shade(col, 0.55)) : 'rgba(60,60,80,0.9)'; c.fill();
-  c.beginPath(); c.ellipse(0, 0, r, r, 0, 0, TWO_PI);
-  c.fillStyle = on ? radialG(-r * 0.3, -r * 0.4, 0, 0, 0, r, [[0, rgba(lighten(col, 0.6))], [1, rgba(col)]])
-                   : radialG(-r * 0.3, -r * 0.4, 0, 0, 0, r, [[0, '#b9b7c9'], [1, '#77758a']]);
-  c.fill();
-  c.lineWidth = r * 0.14; c.strokeStyle = rgba(NEON_INK); c.stroke();
-  if (!on) { c.setLineDash([r * 0.3, r * 0.25]); c.beginPath(); c.ellipse(0, 0, r * 0.62, r * 0.62, 0, 0, TWO_PI); c.lineWidth = r * 0.08; c.strokeStyle = 'rgba(255,255,255,0.6)'; c.stroke(); }
-  c.restore();
-  if (on) drawText('✓', x, y - r * 0.05, r * 0.9, '#fff', { weight: 700, outline: rgba(NEON_INK), outlineW: r * 0.12 });
 }
 
 /* ============================================================
@@ -2133,10 +2113,6 @@ const Sfx = {
   },
   starPop(i) { Synth.osc(AudioEngine.sfx, 'triangle', [784, 988, 1175][i % 3], this.t, 0.4, 0.2); Synth.noise(AudioEngine.sfx, this.t, 0.2, 0.08, 'highpass', 6000); },
   shutter() { const b = AudioEngine.sfx, t = this.t; Synth.noise(b, t, 0.05, 0.5, 'highpass', 3000); Synth.noise(b, t + 0.09, 0.06, 0.4, 'highpass', 2500); },
-  chime(i) {   // a stone lights up for the power pose
-    const t = this.t, f = [880, 1175][i % 2];
-    Synth.osc(AudioEngine.sfx, 'sine', f, t, 0.6, 0.2); Synth.osc(AudioEngine.sfx, 'triangle', f * 2, t + 0.02, 0.35, 0.07);
-  },
   whoosh() { Synth.noise(AudioEngine.sfx, this.t, 0.5, 0.2, 'bandpass', 400, 1, { freqTo: 3000 }); },
 };
 // never let an audio hiccup stop the game
@@ -2194,7 +2170,6 @@ const VOICE_LINES = {
   t_nice: 'Nice smash!', t_beat: "Now let's stomp to the music! Stomp right when they touch the circle for a perfect!",
   t_pose: 'Sometimes Affie asks for a pose. Stretch your arms out wide like this!', t_words: 'Every smash helps you build a power sentence!',
   t_done: "You're ready to play!",
-  pose_stones: 'Stand on the two glowing stones, then strike the pose!',
 };
 // affirmation sentences get their own voice lines too
 function affKey(words) { return 'aff_' + words.join(' ').toLowerCase().replace(/[^a-z]+/g, '_').replace(/^_|_$/g, ''); }
@@ -2326,7 +2301,7 @@ const Mic = {
    ============================================================ */
 const Settings = {
   musicVol: 0.7, sfxVol: 0.85, voiceVol: 1, voiceCues: true, colorblind: false,
-  cameraMirror: true, floorMode: false, photos: true, theme: 'space', inputOffsetMs: 0,
+  cameraMirror: true, flipMirror: false, floorMode: false, photos: true, theme: 'space', inputOffsetMs: 0,
   gap: CONFIG.DEFAULT_GAP, boardAspect: 0.5, boardScale: 1, offX: 0, offY: 0, fitWindow: false,
   load() {
     try { Object.assign(this, JSON.parse(localStorage.getItem('affie2.settings') || '{}')); } catch (e) {}
@@ -2372,14 +2347,18 @@ const Photos = {
       rq.onerror = () => res(null);
     });
   },
-  // grabs a small picture from the camera that faces the players (pose camera first)
+  // grabs a small picture from the POSE camera only (the exact feed pose detection uses).
+  // It never falls back to the mirror camera; if the pose camera isn't ready there's simply no photo.
+  lastSource: 'none',
   capture() {
-    for (const v of [Cams.front, Cams.rear]) {
+    this.lastSource = 'no pose camera ready';
+    for (const v of [PoseDetector.video, Cams.front]) {
       if (!v || !v.elt || v.elt.readyState < 2 || !v.elt.videoWidth) continue;
+      this.lastSource = 'pose camera: ' + Cams.label('front');
       const cv = document.createElement('canvas'); cv.width = 320; cv.height = 240;
       const c = cv.getContext('2d');
       const vw = v.elt.videoWidth, vh = v.elt.videoHeight, sc = Math.max(320 / vw, 240 / vh);
-      if (v === Cams.front) { c.translate(320, 0); c.scale(-1, 1); }   // mirror it so it looks natural
+      c.translate(320, 0); c.scale(-1, 1);   // mirror it so it looks natural (same as the pose view)
       c.drawImage(v.elt, (320 - vw * sc) / 2, (240 - vh * sc) / 2, vw * sc, vh * sc);
       return cv.toDataURL('image/jpeg', 0.75);
     }
@@ -2432,14 +2411,19 @@ function drawPolaroid(img, x, y, w, rot = 0, alpha = 1) {
    ============================================================ */
 let stoneFlash = [0, 0, 0, 0, 0, 0];
 const Input = {
-  lastAny: 0,
+  lastAny: 0, lastStone: [{ lane: -1, t: -1e9 }, { lane: -1, t: -1e9 }],
   stomp(i) {   // i = 0..5  (0-2 player 1 L/C/R, 3-5 player 2)
-    if (i < 0 || i > 5) return;
-    stoneFlash[i] = millis(); this.lastAny = millis();
+    if (!Number.isInteger(i) || i < 0 || i > 5) return;
+    const p = Math.floor(i / 3), lane = i % 3, now = millis(), last = this.lastStone[p];
+    // one stone at a time: standing on two stones (or sliding across them) only counts the first
+    if (lane !== last.lane && now - last.t < CONFIG.ONE_STONE_MS) return;
+    this.lastStone[p] = { lane, t: now };
+    stoneFlash[i] = now; this.lastAny = now;
     AudioEngine.ensure();
-    if (scene && scene.onStomp) scene.onStomp(Math.floor(i / 3), i % 3);
+    if (scene && scene.onStomp) scene.onStomp(p, lane);
   },
   poseKey(p) {
+    if (p !== 0 && p !== 1) return;
     this.lastAny = millis();
     if (scene && scene.onPoseKey) scene.onPoseKey(p);
   },
@@ -2450,20 +2434,47 @@ const Input = {
    Press P to pick the Arduino's port (it reconnects automatically after that).
    ------------------------------------------------------------ */
 const Arduino = {
-  port: null, status: 'not connected (press P)', lastLine: '',
+  port: null, status: 'not connected (press P)', lastLine: '', userClosed: false, lastTry: 0,
   init() {
     if (typeof createSerial === 'undefined') { this.status = 'p5.webserial not loaded'; return; }
+    if (!('serial' in navigator)) { this.status = 'this browser has no Web Serial: use Chrome or Edge'; return; }
     this.port = createSerial();
-    const used = usedSerialPorts();
-    if (used.length > 0) this.port.open(used[0], CONFIG.SERIAL_BAUD);
+    this.reopen();
+    // USB-C cable pulled out and plugged back in: reconnect by itself
+    navigator.serial.addEventListener('connect', () => { this.lastTry = 0; });
   },
-  connect() {
+  // reopen the Arduino this page was allowed to use before (no click needed)
+  async reopen() {
+    if (!this.port || this.port.opened() || this.userClosed) return;
+    this.lastTry = millis();
+    try {
+      const ports = await navigator.serial.getPorts();
+      if (ports.length && !this.port.opened()) this.port.open(ports[0], CONFIG.SERIAL_BAUD);
+    } catch (e) {}
+  },
+  // Settings → Arduino: open Chrome's port picker (needs a click or key press, not a stomp or pose)
+  pick() {
     if (!this.port) return;
-    if (this.port.opened()) this.port.close(); else this.port.open(CONFIG.SERIAL_BAUD);
+    if (this.port.opened()) return;
+    this.userClosed = false;
+    try { this.port.open(CONFIG.SERIAL_BAUD); } catch (e) {}
+  },
+  // short status for the Settings menu
+  menuValue() {
+    if (!this.port) return 'Use Chrome or Edge';
+    if (!this.port.opened()) return 'Not connected';
+    return this.lastLine ? 'Connected · ' + this.lastLine.slice(0, 12) : 'Connected';
+  },
+  connect() {   // P: pick the port the first time, or close / reopen it
+    if (!this.port) return;
+    if (this.port.opened()) { this.userClosed = true; this.port.close(); }
+    else { this.userClosed = false; this.port.open(CONFIG.SERIAL_BAUD); }
   },
   update() {
     if (!this.port) return;
-    this.status = this.port.opened() ? 'connected' : 'not connected (press P)';
+    const open = this.port.opened();
+    this.status = open ? 'connected' : this.userClosed ? 'closed (press P)' : 'not connected (press P to pick the Arduino)';
+    if (!open && !this.userClosed && millis() - this.lastTry > 2000) this.reopen();
     let line = this.port.readUntil('\n');
     while (line.length > 0) {
       if (line.trim()) handleSerialLine(line.trim());
@@ -2484,15 +2495,11 @@ const Arduino = {
 // #####################################################################
 function handleSerialLine(line) {
   Arduino.lastLine = line;
-  const parts = line.split(',');
-  if (parts[0] === 'STONE') {
-    const i = parseInt(parts[1], 10);
-    if (!isNaN(i)) Input.stomp(i);
-  }
-  if (parts[0] === 'POSE') {
-    const p = parseInt(parts[1], 10);
-    if (!isNaN(p)) Input.poseKey(p);
-  }
+  const parts = line.toUpperCase().split(',').map(x => x.trim());
+  const n = parseInt(parts[1], 10);
+  if (isNaN(n)) return;
+  if (parts[0] === 'STONE') Input.stomp(n);
+  else if (parts[0] === 'POSE') Input.poseKey(n);
 }
 // ######################## END ARDUINO CODE ###########################
 
@@ -2517,16 +2524,40 @@ const Cams = {
       this.status = `${this.devices.length} camera(s) found`;
       this.open('rear'); this.open('front');
     } catch (e) { this.status = 'no camera: ' + e.message; }
-  },
-  // does the mirror camera look at the players' faces (then flip it like a mirror) or at their backs?
-  rearFacesPlayers() {
-    if (CONFIG.REAR_FLIP !== 'auto') return !!CONFIG.REAR_FLIP;
-    return this.devices.length <= 1 || this.rearIdx === this.frontIdx;
+    // a webcam plugged in after the game started: pick it up without a reload
+    if (!this.watching && navigator.mediaDevices) {
+      this.watching = true;
+      navigator.mediaDevices.addEventListener('devicechange', () => { if (!this.front || !this.rear) setTimeout(() => this.init(), 800); });
+    }
   },
   label(which) {
     const i = which === 'rear' ? this.rearIdx : this.frontIdx;
     if (i < 0 || !this.devices[i]) return 'none';
     return (this.devices[i].label || `camera ${i + 1}`).slice(0, 34);
+  },
+  // short name for the settings menu, e.g. "Logitech BRIO" (drops the USB id at the end)
+  shortLabel(which) {
+    const i = which === 'rear' ? this.rearIdx : this.frontIdx;
+    if (i < 0 || !this.devices[i]) return 'Off';
+    const name = (this.devices[i].label || '').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i, '').trim();
+    return `${i + 1}/${this.devices.length} ` + (name || 'Camera');
+  },
+  // look for cameras plugged in since the start (keeps the current choices)
+  async refresh() {
+    if (!navigator.mediaDevices) return;
+    try {
+      const ids = { rear: this.devices[this.rearIdx]?.deviceId, front: this.devices[this.frontIdx]?.deviceId };
+      const all = await navigator.mediaDevices.enumerateDevices();
+      const vids = all.filter(d => d.kind === 'videoinput');
+      if (!vids.length || vids.every(d => !d.deviceId)) return;   // no permission yet: keep what we have
+      this.devices = vids;
+      for (const w of ['rear', 'front']) {
+        const k = w + 'Idx', i = vids.findIndex(d => d.deviceId === ids[w]);
+        if (i >= 0) this[k] = i;
+        else if (this[k] >= 0) { this[k] = Math.min(this[k], vids.length - 1); this.open(w); }   // its camera was unplugged
+      }
+      this.status = `${vids.length} camera(s) found`;
+    } catch (e) {}
   },
   open(which) {
     const idx = which === 'rear' ? this.rearIdx : this.frontIdx;
@@ -2635,8 +2666,7 @@ const PoseDetector = {
       this.labels[p] = cls;
       for (const name of POSE_NAMES) {
         if (cls[name]) this.seen[p][name] = now;
-        const gate = !(scene && scene.poseGate) || scene.poseGate(p);   // e.g. both pose stones stepped on
-        const on = gate && (cls[name] || (this.hold[p][name] && now - (this.seen[p][name] || 0) < CONFIG.POSE_GRACE_MS));
+        const on = !!(cls[name] || (this.hold[p][name] && now - (this.seen[p][name] || 0) < CONFIG.POSE_GRACE_MS));
         if (on && wanted.includes(name)) {
           if (!this.hold[p][name]) this.hold[p][name] = now;
           this.prog[p][name] = Math.min(1, (now - this.hold[p][name]) / CONFIG.HOLD_POSE_MS);
@@ -2797,7 +2827,7 @@ function drawMirrorFeed() {
   if (!Settings.cameraMirror || !v || !vw || v.elt.readyState < 2) return false;
   const sc = Math.max(A.w / vw, A.h / vh), w = vw * sc, h = vh * sc;
   push();
-  if (Cams.rearFacesPlayers()) { translate(A.x * 2 + A.w, 0); scale(-1, 1); }
+  if (Settings.flipMirror) { translate(A.x * 2 + A.w, 0); scale(-1, 1); }   // Settings → Flip mirror cam
   image(v, A.x + (A.w - w) / 2, A.y + (A.h - h) / 2, w, h);
   pop();
   Cams.rearLive = true;
@@ -3071,8 +3101,8 @@ function buildChart(theme, diffKey, bpm, introBars, bars, melody, seed) {
     if (inPB(bar)) continue;
     const inTw = twist && bar >= twist.a && bar < twist.b;
     let steps;
-    if (inTw && tw.kind === 'shower') {   // one step busier than the level's normal pattern
-      steps = D.density === 'sparse' ? [0, 8] : [0, 4, 8, 12];   // Level 3 gets extra monsters as pairs (below), never faster stomps
+    if (inTw && (tw.kind === 'shower' || tw.kind === 'double')) {   // one step busier than the level's normal pattern
+      steps = D.density === 'sparse' ? [0, 8] : [0, 4, 8, 12];   // never two stones at once, never faster stomps
     }
     else if (D.density === 'sparse') steps = bar % 2 ? [0, 8] : [0];   // Level 1: one or two stomps a bar
     else if (bar === 0 || bar % 8 === 7) steps = [0, 8];
@@ -3102,12 +3132,6 @@ function buildChart(theme, diffKey, bpm, introBars, bars, melody, seed) {
           if (tw.kind === 'slide') note.from = (lane + 1 + Math.floor(rnd() * 2)) % 3;
         }
         charts[p].push(note);
-        if (inTw && (tw.kind === 'double' || (tw.kind === 'shower' && D.density === 'beat')) && s16 % 8 === 0) {
-          charts[p].push({ ...note, lane: (lane + 1 + Math.floor(rnd() * 2)) % 3, seed: rnd() * 100, label: '', dbl: true });
-        }
-        else if (D.doubles && s16 % 8 === 0 && bar % 8 !== 7 && rnd() < D.doubles) {
-          charts[p].push({ ...note, lane: (lane + 1 + Math.floor(rnd() * 2)) % 3, seed: rnd() * 100, label: '' , dbl: true });
-        }
       }
     }
   }
@@ -3190,7 +3214,7 @@ class PlayScene {
         Music.play(this.theme, { mode: 'menu' });
         this.pose = 'wide'; this.posed = [false, false];
         this.players.forEach(p => Guide.show(p, VOICE_LINES.t_pose, 5000));
-        this.say('t_pose', () => { this.players.forEach(p => Guide.show(p, VOICE_LINES.pose_stones, 4000)); this.say('pose_stones'); });
+        this.say('t_pose');
         this.after(20000, () => this.poseDone());
         break;
       // ---------------- ending (both modes) ----------------
@@ -3238,8 +3262,8 @@ class PlayScene {
       case 'celebrate':
         this.pose = null;
         if (!this.tutorial && Settings.photos) {
-          this.photo = Photos.capture();
-          if (this.photo) { this.flashT = millis(); Sfx.shutter(); }
+          const snap = () => { this.photo = Photos.capture(); if (this.photo) { this.flashT = millis(); Sfx.shutter(); } return !!this.photo; };
+          if (!snap()) setTimeout(snap, 300);   // pose camera hiccup: try once more
         }
         Sfx.fanfare(false);
         for (const p of this.players) { const P = Layout.panels[p]; burst(P.x + P.w / 2, P.y, 'confetti', 60, PAL.confetti, 0.5); }
@@ -3299,16 +3323,6 @@ class PlayScene {
   // ---------- input ----------
   onStomp(p, lane) {
     if (!this.players.includes(p)) return;
-    const st = this.poseStonesNow(), si = CONFIG.POSE_STONES.indexOf(lane);
-    if (st && si >= 0) {
-      if (!st[p][si]) {
-        st[p][si] = true; this.stonePopT[p][si] = millis(); Sfx.chime(si);
-        const P = Layout.panels[p], S = P.stones[lane];
-        ring(S.x, S.y, P.r * 1.5, playerCol(p), 0.5, Settings.floorMode ? 1 : 0.5);
-        burst(S.x, S.y - P.r * 0.3, 'sparkle', 14, this.theme.burst, 0.7);
-      }
-      if (!this.songOn) return;
-    }
     const notes = this.tracks[p].notes;
     const now = this.clock() - Settings.inputOffsetMs / 1000;
     const W = this.judgeWindows();
@@ -3325,18 +3339,9 @@ class PlayScene {
     const j = bd <= W.perfect ? 'perfect' : bd <= W.great ? 'great' : 'good';
     this.hit(best, j);
   }
-  // ---- power-pose stones: during a power pose each player also steps on 2 stones (they stay lit once stepped on) ----
-  powerPoseKey() { const pb = this.inPoseBreak(); return pb ? 'pb' + pb.t0 : this.pose ? this.pose + ':' + this.stageId : null; }
-  poseStonesNow() {
-    const k = this.powerPoseKey();
-    if (k !== this._psKey) { this._psKey = k; this.poseStones = [[false, false], [false, false]]; this.stonePopT = [[0, 0], [0, 0]]; }
-    return k ? this.poseStones : null;
-  }
-  poseGate(p) { const st = this.poseStonesNow(); return !st || (st[p][0] && st[p][1]); }
   onPoseKey(p) { const pb = this.inPoseBreak(); if (pb) this.onPose(p, pb.pose); else if (this.pose) this.onPose(p, this.pose); }
   onPose(p, name) {
     if (!this.players.includes(p)) return;
-    if (!this.poseGate(p)) return;   // both pose stones first
     const pb = this.inPoseBreak();
     if (pb && name === pb.pose) {
       const tr = this.tracks[p];
@@ -3653,20 +3658,6 @@ class PlayScene {
     const c = C2(); c.save();
     roundRectPath(c, P.x + P.w * 0.18, top, P.w * 0.64, h * 1.82, P.u * 4); c.fillStyle = 'rgba(25,12,55,0.6)'; c.fill(); c.restore();
     drawPoseFigure(P.x + P.w / 2, top + h * 0.6, h, name, playerCol(P.p), prog, done, t);
-    // the 2 stepping stones to stand on, lit once stepped on
-    const st = this.poseStonesNow();
-    if (st) {
-      const sy = top + h * 1.3;
-      CONFIG.POSE_STONES.forEach((lane, i) => {
-        const sx = P.x + P.w / 2 + (i ? 1 : -1) * P.w * 0.16, on = st[P.p][i];
-        const pop = on ? 1 + 0.4 * Math.max(0, 1 - (millis() - this.stonePopT[P.p][i]) / 300) : 1 + 0.06 * Math.sin(t * 6 + i);
-        drawPoseStone(sx, sy, P.u * 7 * pop, on, playerCol(P.p), t);
-        // and pulse the real stone on the board so they know where to step
-        const S = P.stones[lane];
-        if (!on) { const k = (t * 1.6 + i * 0.5) % 1; const cc = C2(); cc.save(); cc.translate(S.x, S.y); cc.scale(1, Settings.floorMode ? 1 : 0.5); cc.beginPath(); cc.arc(0, 0, P.r * (1 + k * 0.8), 0, TWO_PI); cc.lineWidth = P.r * 0.12; cc.strokeStyle = rgba(playerCol(P.p), 0.9 * (1 - k)); cc.stroke(); cc.restore(); }
-        else softGlow(S.x, S.y, P.r * 1.6, playerCol(P.p), 0.55);
-      });
-    }
     const label = (pb && pb.label) || { wide: 'Arms out wide!', fist: 'Fist to the sky!', hips: 'Hands on hips!' }[name];
     drawText(label, P.x + P.w / 2, top + h * 1.64, P.u * 5, '#fff', { outline: rgba(PAL.ink), outlineW: P.u });
   }
@@ -3773,7 +3764,11 @@ class MenuScene {
           { id: 'voc', label: 'Voice', value: pct(Settings.voiceVol), icon: (x, y, s) => drawSpeakerIcon(x, y, s, Settings.voiceVol, '#ffb3cc'), act: () => { cyc('voiceVol', vols)(); Speech.say('cheer_1'); } },
           { id: 'cues', label: 'Voice cues', value: onoff(Settings.voiceCues), icon: (x, y, s) => drawMouthIcon(x, y, s, Settings.voiceCues), act: () => { Settings.voiceCues = !Settings.voiceCues; Settings.save(); } },
           { id: 'cb', label: 'Colorblind', value: onoff(Settings.colorblind), icon: (x, y, s) => drawEyeIcon(x, y, s, Settings.colorblind), act: () => { Settings.colorblind = !Settings.colorblind; Settings.save(); } },
-          { id: 'cam', label: 'Mirror camera', value: onoff(Settings.cameraMirror), icon: (x, y, s) => drawCameraIcon(x, y, s, Settings.cameraMirror), act: () => { Settings.cameraMirror = !Settings.cameraMirror; Settings.save(); } },
+          { id: 'arduino', label: 'Arduino', value: Arduino.menuValue(), icon: drawWrenchIcon, act: () => Arduino.pick() },
+          { id: 'posecam', label: 'Pose cam', value: Cams.shortLabel('front'), icon: (x, y, s) => drawCameraIcon(x, y, s, Cams.frontIdx >= 0), act: () => Cams.cycle('front') },
+          { id: 'mirrorcam', label: 'Mirror cam', value: Cams.shortLabel('rear'), icon: (x, y, s) => drawCameraIcon(x, y, s, Cams.rearIdx >= 0), act: () => Cams.cycle('rear') },
+          { id: 'flip', label: 'Flip mirror cam', value: onoff(Settings.flipMirror), icon: (x, y, s) => drawCameraIcon(x, y, s, Settings.flipMirror), act: () => { Settings.flipMirror = !Settings.flipMirror; Settings.save(); } },
+          { id: 'cam', label: 'Show mirror', value: onoff(Settings.cameraMirror), icon: (x, y, s) => drawCameraIcon(x, y, s, Settings.cameraMirror), act: () => { Settings.cameraMirror = !Settings.cameraMirror; Settings.save(); } },
           { id: 'photo', label: 'Team photos', value: onoff(Settings.photos), icon: (x, y, s) => drawPolaroid(null, x, y - s * 0.05, s * 0.55, -0.12, Settings.photos ? 1 : 0.4), act: () => { Settings.photos = !Settings.photos; Settings.save(); } },
           { id: 'floor', label: 'Floor mode', value: onoff(Settings.floorMode), icon: (x, y, s) => drawFloorIcon(x, y, s, Settings.floorMode), act: () => toggleFloorMode() },
           { id: 'lag', label: 'Timing fix', value: (Settings.inputOffsetMs > 0 ? '+' : '') + Settings.inputOffsetMs + 'ms', icon: drawTimerIcon, act: cyc('inputOffsetMs', [0, 20, 40, 60, 80, 100, 120, -40, -20]) },
@@ -3791,7 +3786,7 @@ class MenuScene {
     if (this.scoreSort === 'high') rows.sort((a, b) => b.score - a.score);
     return rows;
   }
-  go(page) { this.page = page; this.idx = 0; this.t0 = millis(); this.scorePage = page === 'scores' ? this.scorePage : 0; }
+  go(page) { if (page === 'settings') Cams.refresh(); this.page = page; this.idx = 0; this.t0 = millis(); this.scorePage = page === 'scores' ? this.scorePage : 0; }
   previewTheme() {
     if (this.page === 'worlds') { const it = this.items()[this.idx]; if (it && THEMES.find(t => t.id === it.id)) return themeById(it.id); }
     return themeById(Settings.theme);
@@ -3915,7 +3910,7 @@ class MenuScene {
       if (best) { drawTrophyIcon(lx + u * 22, cy + h * 0.24, h * 0.3); drawText(best.score.toLocaleString(), lx + u * 24, cy + h * 0.24, fs * 0.55, rgba(PAL.ink), { align: 'left' }); }
     } else {
       drawText(it.label, lx, cy, fs, rgba(PAL.ink), { align: 'left' });
-      if (it.value) drawText(it.value, x + w - h * 0.4, cy, fs * 0.85, rgba([90, 60, 180]), { align: 'right' });
+      if (it.value) drawText(it.value, x + w - h * 0.4, cy, fitFontSize(it.value, w * 0.5, fs * 0.85), rgba([90, 60, 180]), { align: 'right' });
       if (it.checked) { c.save(); c.beginPath(); c.arc(x + w - h * 0.5, cy, h * 0.2, 0, TWO_PI); c.fillStyle = '#50d27a'; c.fill(); c.restore(); drawText('✓', x + w - h * 0.5, cy, h * 0.3, '#fff'); }
     }
     if (on) {   // the hips guy fills up while you hold the pose
@@ -4173,13 +4168,19 @@ function drawFrame() {
   if (calib.on) drawCalibration();
   if (debugFront) drawFrontDebug();
   if (hudOn) drawHUD();
+  // projector: hide the mouse pointer when it hasn't moved for a few seconds
+  const hide = !calib.on && now - lastMouseMove > 3000;
+  if (hide !== cursorHidden) { cursorHidden = hide; if (hide) noCursor(); else cursor(); }
 }
+let lastMouseMove = 0, cursorHidden = false;
+function mouseMoved() { lastMouseMove = millis(); }
 
 // ---------------------------------------------------------------
 //  Keyboard
 // ---------------------------------------------------------------
-function keyPressed() {
+function keyPressed(e) {
   AudioEngine.ensure();
+  if (e && e.repeat && !calib.on) return false;   // holding a key down is one stomp, not many
   const k = (key || '').toLowerCase();
   // calibration keys first
   if (calib.on) {
@@ -4345,7 +4346,7 @@ function drawHUD() {
     `FPS ${Math.round(fpsSmooth)}   Scene: ${scene.constructor.name}${scene.stage ? ' / ' + scene.stage : ''}   Players: ${activePlayers().map(p => PLAYER_INFO[p].name).join(' + ')}`,
     `Mirror cam [B]: ${Cams.label('rear')} ${Settings.cameraMirror ? '' : '(off, M)'}`,
     `Pose cam [N]: ${Cams.label('front')}`,
-    `Pose AI: ${PoseDetector.status}`,
+    `Pose AI: ${PoseDetector.status}   Last photo: ${Photos.lastSource}`,
     `Arduino [P]: ${Arduino.status}${Arduino.lastLine ? '  last: ' + Arduino.lastLine : ''}`,
     `Mic: ${Mic.status}   Voice: ${Speech.voice ? Speech.voice.name : 'default'}   voice files: ${Object.keys(AudioFiles.voice).length}`,
     `Music: ${Music.fileMode ? 'file' : 'built-in'} ${Music.bpm} bpm   Theme: ${Settings.theme}   Floor: ${Settings.floorMode ? 'on' : 'off'}`,

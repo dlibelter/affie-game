@@ -27,6 +27,14 @@ The p5 web editor needs the internet, so for the demo run the game from this fol
 | Pose / select | W | ↑ |
 
 Arduino sends `STONE,0`..`STONE,5` (0–2 player 1, 3–5 player 2), optionally `POSE,0` / `POSE,1`.
+
+## Hardware
+- **Projector:** plug it in as a second screen, drag the browser window onto it and press **F** for fullscreen. The mouse pointer hides itself after 3 seconds. Use **C** to line the boards up with the real stones.
+- **Arduino sketch:** upload `arduino/affie_stones/affie_stones.ino`. Buttons go from pins 2–7 to GND (pins 2–4 = player 1 left/center/right, 5–7 = player 2). For pressure sensors, set `USE_ANALOG` to 1 and use A0–A5.
+- **Arduino (6 stones, USB-C):** the first time, press **P** (or click **Settings → Arduino**) and pick the Arduino. Settings → Arduino also shows whether it's connected and the last stone it heard. After that it connects by itself on every start, and reconnects if the cable is pulled out and plugged back in. Close the Arduino IDE's Serial Monitor first, or the game can't open the port. Use Chrome or Edge (Firefox and Safari have no Web Serial). Baud rate 9600, one line per press, for example `STONE,3`.
+- **One stone at a time:** each player only ever needs one stone. If two of a player's stones are pressed within 0.12 s, only the first counts. Holding a key down also counts as one stomp.
+- **Webcam:** one webcam is enough. It reads the power poses (no stones needed, just the pose). If you plug it in after the game started, it's picked up automatically. Pick cameras in **Settings → Pose cam / Mirror cam** (each press goes to the next connected camera, newly plugged-in ones included), or with **N** / **B**. **V** shows what the pose camera sees. The mirror view is not flipped; turn on **Settings → Flip mirror cam** if you want it flipped.
+- **Keyboard only:** everything works without the Arduino and the webcam: A S D / ← ↓ → stomp, W / ↑ do the pose, Space skips the "say it" step.
 Menu: every stomp moves down one item; hold hands-on-hips (or W / ↑, or click) to pick. Player 2 joins by stomping on the right board.
 
 Operator keys: Esc menu · Space skip ahead · H status panel · C screen setup · M mirror camera · O floor mode · K colorblind · B/N cycle cameras · V pose camera view · P connect Arduino · F fullscreen · 2 player 2 join/leave · R reset.
