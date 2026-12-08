@@ -2434,7 +2434,7 @@ const Input = {
    Press P to pick the Arduino's port (it reconnects automatically after that).
    ------------------------------------------------------------ */
 const Arduino = {
-  port: null, status: 'not connected (press P)', lastLine: '', userClosed: false, lastTry: 0,
+  port: null, status: 'not connected (press P)', lastLine: '', userClosed: false, lastTry: 0, pickT: -1e9,
   init() {
     if (typeof createSerial === 'undefined') { this.status = 'p5.webserial not loaded'; return; }
     if (!('serial' in navigator)) { this.status = 'this browser has no Web Serial: use Chrome or Edge'; return; }
@@ -2446,6 +2446,7 @@ const Arduino = {
   // reopen the Arduino this page was allowed to use before (no click needed)
   async reopen() {
     if (!this.port || this.port.opened() || this.userClosed) return;
+    if (millis() - this.pickT < 60000) return;   // Chrome's port list is open: don't open a port behind its back
     this.lastTry = millis();
     try {
       const ports = await navigator.serial.getPorts();
@@ -2453,26 +2454,28 @@ const Arduino = {
     } catch (e) {}
   },
   // Settings → Arduino: open Chrome's port picker (needs a click or key press, not a stomp or pose)
+  // If one is already open, it's closed first, so a wrong port (another USB device) can be swapped for the Arduino.
   pick() {
     if (!this.port) return;
-    if (this.port.opened()) return;
-    this.userClosed = false;
-    try { this.port.open(CONFIG.SERIAL_BAUD); } catch (e) {}
+    const ask = () => { this.userClosed = false; this.pickT = millis(); this.lastLine = ''; try { this.port.open(CONFIG.SERIAL_BAUD); } catch (e) {} };
+    if (this.port.opened()) { this.userClosed = true; this.port.close(); setTimeout(ask, 600); }
+    else ask();
   },
   // short status for the Settings menu
   menuValue() {
     if (!this.port) return 'Use Chrome or Edge';
     if (!this.port.opened()) return 'Not connected';
-    return this.lastLine ? 'Connected · ' + this.lastLine.slice(0, 12) : 'Connected';
+    return this.lastLine ? 'Connected · heard ' + this.lastLine.slice(0, 12) : 'Connected · nothing heard yet';
   },
   connect() {   // P: pick the port the first time, or close / reopen it
     if (!this.port) return;
     if (this.port.opened()) { this.userClosed = true; this.port.close(); }
-    else { this.userClosed = false; this.port.open(CONFIG.SERIAL_BAUD); }
+    else { this.userClosed = false; this.pickT = millis(); this.port.open(CONFIG.SERIAL_BAUD); }
   },
   update() {
     if (!this.port) return;
     const open = this.port.opened();
+    if (open) this.pickT = -1e9;
     this.status = open ? 'connected' : this.userClosed ? 'closed (press P)' : 'not connected (press P to pick the Arduino)';
     if (!open && !this.userClosed && millis() - this.lastTry > 2000) this.reopen();
     let line = this.port.readUntil('\n');
@@ -2495,11 +2498,11 @@ const Arduino = {
 // #####################################################################
 function handleSerialLine(line) {
   Arduino.lastLine = line;
-  const parts = line.toUpperCase().split(',').map(x => x.trim());
-  const n = parseInt(parts[1], 10);
-  if (isNaN(n)) return;
-  if (parts[0] === 'STONE') Input.stomp(n);
-  else if (parts[0] === 'POSE') Input.poseKey(n);
+  // accepts "STONE,3" (also "STONE 3" / "STONE:3"), "POSE,0", or just the stone number "3"
+  const m = line.toUpperCase().match(/^\s*(?:(STONE|POSE)\s*[,: ]\s*)?(\d+)\s*$/);
+  if (!m) return;
+  const n = parseInt(m[2], 10);
+  if (m[1] === 'POSE') Input.poseKey(n); else Input.stomp(n);
 }
 // ######################## END ARDUINO CODE ###########################
 
