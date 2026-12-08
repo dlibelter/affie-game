@@ -95,7 +95,6 @@ const CONFIG = {
   // ---- Pose detection (front camera, ml5 bodyPose) ----
   USE_POSE_DETECTION: true,
   POSE_DETECT_EVERY_MS: 120,
-  POSE_STONES: [0, 2],               // power poses: each player also stands on these 2 stones (0 left, 1 middle, 2 right). The only time 2 stones are used at once.
   TEXT_HOLD: 1.4,                    // Affie's speech bubbles stay up this much longer than the default, for reading
   HOLD_POSE_MS: 800,                 // how long to hold a pose to count / to select in the menu
   KP_MIN_CONF: 0.2,                  // keypoints below this confidence are ignored
@@ -113,6 +112,7 @@ const CONFIG = {
 
   // ---- Misc ----
   SERIAL_BAUD: 9600,
+  ONE_STONE_MS: 120,                 // one stone at a time: a 2nd stone by the same player within this many ms is ignored
   MENU_IDLE_P2_MS: 90000,            // player 2 leaves after this long idle in the menu
   RESULTS_AUTO_MENU_MS: 45000,
 };
@@ -1818,22 +1818,6 @@ function drawLaneSymbol(x, y, r, lane, col) {
   c.restore();
 }
 
-// a flat stepping stone (power-pose stones). Lit = stepped on.
-function drawPoseStone(x, y, r, on, col, t) {
-  const c = C2(); c.save();
-  if (on) softGlow(x, y, r * 2.2, col, 0.6);
-  c.translate(x, y); c.scale(1, 0.62);
-  c.beginPath(); c.ellipse(0, r * 0.22, r, r, 0, 0, TWO_PI); c.fillStyle = on ? rgba(shade(col, 0.55)) : 'rgba(60,60,80,0.9)'; c.fill();
-  c.beginPath(); c.ellipse(0, 0, r, r, 0, 0, TWO_PI);
-  c.fillStyle = on ? radialG(-r * 0.3, -r * 0.4, 0, 0, 0, r, [[0, rgba(lighten(col, 0.6))], [1, rgba(col)]])
-                   : radialG(-r * 0.3, -r * 0.4, 0, 0, 0, r, [[0, '#b9b7c9'], [1, '#77758a']]);
-  c.fill();
-  c.lineWidth = r * 0.14; c.strokeStyle = rgba(NEON_INK); c.stroke();
-  if (!on) { c.setLineDash([r * 0.3, r * 0.25]); c.beginPath(); c.ellipse(0, 0, r * 0.62, r * 0.62, 0, 0, TWO_PI); c.lineWidth = r * 0.08; c.strokeStyle = 'rgba(255,255,255,0.6)'; c.stroke(); }
-  c.restore();
-  if (on) drawText('✓', x, y - r * 0.05, r * 0.9, '#fff', { weight: 700, outline: rgba(NEON_INK), outlineW: r * 0.12 });
-}
-
 /* ============================================================
    AUDIO — engine (volume buses), music, sound effects,
    Affie's voice and the microphone "say it" check.
@@ -2133,10 +2117,6 @@ const Sfx = {
   },
   starPop(i) { Synth.osc(AudioEngine.sfx, 'triangle', [784, 988, 1175][i % 3], this.t, 0.4, 0.2); Synth.noise(AudioEngine.sfx, this.t, 0.2, 0.08, 'highpass', 6000); },
   shutter() { const b = AudioEngine.sfx, t = this.t; Synth.noise(b, t, 0.05, 0.5, 'highpass', 3000); Synth.noise(b, t + 0.09, 0.06, 0.4, 'highpass', 2500); },
-  chime(i) {   // a stone lights up for the power pose
-    const t = this.t, f = [880, 1175][i % 2];
-    Synth.osc(AudioEngine.sfx, 'sine', f, t, 0.6, 0.2); Synth.osc(AudioEngine.sfx, 'triangle', f * 2, t + 0.02, 0.35, 0.07);
-  },
   whoosh() { Synth.noise(AudioEngine.sfx, this.t, 0.5, 0.2, 'bandpass', 400, 1, { freqTo: 3000 }); },
 };
 // never let an audio hiccup stop the game
@@ -2194,7 +2174,6 @@ const VOICE_LINES = {
   t_nice: 'Nice smash!', t_beat: "Now let's stomp to the music! Stomp right when they touch the circle for a perfect!",
   t_pose: 'Sometimes Affie asks for a pose. Stretch your arms out wide like this!', t_words: 'Every smash helps you build a power sentence!',
   t_done: "You're ready to play!",
-  pose_stones: 'Stand on the two glowing stones, then strike the pose!',
 };
 // affirmation sentences get their own voice lines too
 function affKey(words) { return 'aff_' + words.join(' ').toLowerCase().replace(/[^a-z]+/g, '_').replace(/^_|_$/g, ''); }
@@ -2436,14 +2415,19 @@ function drawPolaroid(img, x, y, w, rot = 0, alpha = 1) {
    ============================================================ */
 let stoneFlash = [0, 0, 0, 0, 0, 0];
 const Input = {
-  lastAny: 0,
+  lastAny: 0, lastStone: [{ lane: -1, t: -1e9 }, { lane: -1, t: -1e9 }],
   stomp(i) {   // i = 0..5  (0-2 player 1 L/C/R, 3-5 player 2)
-    if (i < 0 || i > 5) return;
-    stoneFlash[i] = millis(); this.lastAny = millis();
+    if (!Number.isInteger(i) || i < 0 || i > 5) return;
+    const p = Math.floor(i / 3), lane = i % 3, now = millis(), last = this.lastStone[p];
+    // one stone at a time: standing on two stones (or sliding across them) only counts the first
+    if (lane !== last.lane && now - last.t < CONFIG.ONE_STONE_MS) return;
+    this.lastStone[p] = { lane, t: now };
+    stoneFlash[i] = now; this.lastAny = now;
     AudioEngine.ensure();
-    if (scene && scene.onStomp) scene.onStomp(Math.floor(i / 3), i % 3);
+    if (scene && scene.onStomp) scene.onStomp(p, lane);
   },
   poseKey(p) {
+    if (p !== 0 && p !== 1) return;
     this.lastAny = millis();
     if (scene && scene.onPoseKey) scene.onPoseKey(p);
   },
@@ -2454,20 +2438,34 @@ const Input = {
    Press P to pick the Arduino's port (it reconnects automatically after that).
    ------------------------------------------------------------ */
 const Arduino = {
-  port: null, status: 'not connected (press P)', lastLine: '',
+  port: null, status: 'not connected (press P)', lastLine: '', userClosed: false, lastTry: 0,
   init() {
     if (typeof createSerial === 'undefined') { this.status = 'p5.webserial not loaded'; return; }
+    if (!('serial' in navigator)) { this.status = 'this browser has no Web Serial: use Chrome or Edge'; return; }
     this.port = createSerial();
-    const used = usedSerialPorts();
-    if (used.length > 0) this.port.open(used[0], CONFIG.SERIAL_BAUD);
+    this.reopen();
+    // USB-C cable pulled out and plugged back in: reconnect by itself
+    navigator.serial.addEventListener('connect', () => { this.lastTry = 0; });
   },
-  connect() {
+  // reopen the Arduino this page was allowed to use before (no click needed)
+  async reopen() {
+    if (!this.port || this.port.opened() || this.userClosed) return;
+    this.lastTry = millis();
+    try {
+      const ports = await navigator.serial.getPorts();
+      if (ports.length && !this.port.opened()) this.port.open(ports[0], CONFIG.SERIAL_BAUD);
+    } catch (e) {}
+  },
+  connect() {   // P: pick the port the first time, or close / reopen it
     if (!this.port) return;
-    if (this.port.opened()) this.port.close(); else this.port.open(CONFIG.SERIAL_BAUD);
+    if (this.port.opened()) { this.userClosed = true; this.port.close(); }
+    else { this.userClosed = false; this.port.open(CONFIG.SERIAL_BAUD); }
   },
   update() {
     if (!this.port) return;
-    this.status = this.port.opened() ? 'connected' : 'not connected (press P)';
+    const open = this.port.opened();
+    this.status = open ? 'connected' : this.userClosed ? 'closed (press P)' : 'not connected (press P to pick the Arduino)';
+    if (!open && !this.userClosed && millis() - this.lastTry > 2000) this.reopen();
     let line = this.port.readUntil('\n');
     while (line.length > 0) {
       if (line.trim()) handleSerialLine(line.trim());
@@ -2488,15 +2486,11 @@ const Arduino = {
 // #####################################################################
 function handleSerialLine(line) {
   Arduino.lastLine = line;
-  const parts = line.split(',');
-  if (parts[0] === 'STONE') {
-    const i = parseInt(parts[1], 10);
-    if (!isNaN(i)) Input.stomp(i);
-  }
-  if (parts[0] === 'POSE') {
-    const p = parseInt(parts[1], 10);
-    if (!isNaN(p)) Input.poseKey(p);
-  }
+  const parts = line.toUpperCase().split(',').map(x => x.trim());
+  const n = parseInt(parts[1], 10);
+  if (isNaN(n)) return;
+  if (parts[0] === 'STONE') Input.stomp(n);
+  else if (parts[0] === 'POSE') Input.poseKey(n);
 }
 // ######################## END ARDUINO CODE ###########################
 
@@ -2521,6 +2515,11 @@ const Cams = {
       this.status = `${this.devices.length} camera(s) found`;
       this.open('rear'); this.open('front');
     } catch (e) { this.status = 'no camera: ' + e.message; }
+    // a webcam plugged in after the game started: pick it up without a reload
+    if (!this.watching && navigator.mediaDevices) {
+      this.watching = true;
+      navigator.mediaDevices.addEventListener('devicechange', () => { if (!this.front || !this.rear) setTimeout(() => this.init(), 800); });
+    }
   },
   // does the mirror camera look at the players' faces (then flip it like a mirror) or at their backs?
   rearFacesPlayers() {
@@ -2639,8 +2638,7 @@ const PoseDetector = {
       this.labels[p] = cls;
       for (const name of POSE_NAMES) {
         if (cls[name]) this.seen[p][name] = now;
-        const gate = !(scene && scene.poseGate) || scene.poseGate(p);   // e.g. both pose stones stepped on
-        const on = gate && (cls[name] || (this.hold[p][name] && now - (this.seen[p][name] || 0) < CONFIG.POSE_GRACE_MS));
+        const on = !!(cls[name] || (this.hold[p][name] && now - (this.seen[p][name] || 0) < CONFIG.POSE_GRACE_MS));
         if (on && wanted.includes(name)) {
           if (!this.hold[p][name]) this.hold[p][name] = now;
           this.prog[p][name] = Math.min(1, (now - this.hold[p][name]) / CONFIG.HOLD_POSE_MS);
@@ -3188,7 +3186,7 @@ class PlayScene {
         Music.play(this.theme, { mode: 'menu' });
         this.pose = 'wide'; this.posed = [false, false];
         this.players.forEach(p => Guide.show(p, VOICE_LINES.t_pose, 5000));
-        this.say('t_pose', () => { this.players.forEach(p => Guide.show(p, VOICE_LINES.pose_stones, 4000)); this.say('pose_stones'); });
+        this.say('t_pose');
         this.after(20000, () => this.poseDone());
         break;
       // ---------------- ending (both modes) ----------------
@@ -3297,16 +3295,6 @@ class PlayScene {
   // ---------- input ----------
   onStomp(p, lane) {
     if (!this.players.includes(p)) return;
-    const st = this.poseStonesNow(), si = CONFIG.POSE_STONES.indexOf(lane);
-    if (st && si >= 0) {
-      if (!st[p][si]) {
-        st[p][si] = true; this.stonePopT[p][si] = millis(); Sfx.chime(si);
-        const P = Layout.panels[p], S = P.stones[lane];
-        ring(S.x, S.y, P.r * 1.5, playerCol(p), 0.5, Settings.floorMode ? 1 : 0.5);
-        burst(S.x, S.y - P.r * 0.3, 'sparkle', 14, this.theme.burst, 0.7);
-      }
-      if (!this.songOn) return;
-    }
     const notes = this.tracks[p].notes;
     const now = this.clock() - Settings.inputOffsetMs / 1000;
     const W = this.judgeWindows();
@@ -3323,18 +3311,9 @@ class PlayScene {
     const j = bd <= W.perfect ? 'perfect' : bd <= W.great ? 'great' : 'good';
     this.hit(best, j);
   }
-  // ---- power-pose stones: during a power pose each player also steps on the pose stone(s) (they stay lit once stepped on) ----
-  powerPoseKey() { const pb = this.inPoseBreak(); return pb ? 'pb' + pb.t0 : this.pose ? this.pose + ':' + this.stageId : null; }
-  poseStonesNow() {
-    const k = this.powerPoseKey();
-    if (k !== this._psKey) { this._psKey = k; const n = CONFIG.POSE_STONES.length; this.poseStones = [0, 1].map(() => Array(n).fill(false)); this.stonePopT = [0, 1].map(() => Array(n).fill(0)); }
-    return k ? this.poseStones : null;
-  }
-  poseGate(p) { const st = this.poseStonesNow(); return !st || st[p].every(Boolean); }
   onPoseKey(p) { const pb = this.inPoseBreak(); if (pb) this.onPose(p, pb.pose); else if (this.pose) this.onPose(p, this.pose); }
   onPose(p, name) {
     if (!this.players.includes(p)) return;
-    if (!this.poseGate(p)) return;   // both pose stones first
     const pb = this.inPoseBreak();
     if (pb && name === pb.pose) {
       const tr = this.tracks[p];
@@ -3651,20 +3630,6 @@ class PlayScene {
     const c = C2(); c.save();
     roundRectPath(c, P.x + P.w * 0.18, top, P.w * 0.64, h * 1.82, P.u * 4); c.fillStyle = 'rgba(25,12,55,0.6)'; c.fill(); c.restore();
     drawPoseFigure(P.x + P.w / 2, top + h * 0.6, h, name, playerCol(P.p), prog, done, t);
-    // the stepping stone(s) to stand on, lit once stepped on
-    const st = this.poseStonesNow();
-    if (st) {
-      const sy = top + h * 1.3;
-      CONFIG.POSE_STONES.forEach((lane, i) => {
-        const ns = CONFIG.POSE_STONES.length, sx = P.x + P.w / 2 + (ns > 1 ? (i / (ns - 1) * 2 - 1) * P.w * 0.16 : 0), on = st[P.p][i];
-        const pop = on ? 1 + 0.4 * Math.max(0, 1 - (millis() - this.stonePopT[P.p][i]) / 300) : 1 + 0.06 * Math.sin(t * 6 + i);
-        drawPoseStone(sx, sy, P.u * 7 * pop, on, playerCol(P.p), t);
-        // and pulse the real stone on the board so they know where to step
-        const S = P.stones[lane];
-        if (!on) { const k = (t * 1.6 + i * 0.5) % 1; const cc = C2(); cc.save(); cc.translate(S.x, S.y); cc.scale(1, Settings.floorMode ? 1 : 0.5); cc.beginPath(); cc.arc(0, 0, P.r * (1 + k * 0.8), 0, TWO_PI); cc.lineWidth = P.r * 0.12; cc.strokeStyle = rgba(playerCol(P.p), 0.9 * (1 - k)); cc.stroke(); cc.restore(); }
-        else softGlow(S.x, S.y, P.r * 1.6, playerCol(P.p), 0.55);
-      });
-    }
     const label = (pb && pb.label) || { wide: 'Arms out wide!', fist: 'Fist to the sky!', hips: 'Hands on hips!' }[name];
     drawText(label, P.x + P.w / 2, top + h * 1.64, P.u * 5, '#fff', { outline: rgba(PAL.ink), outlineW: P.u });
   }
@@ -4171,13 +4136,19 @@ function drawFrame() {
   if (calib.on) drawCalibration();
   if (debugFront) drawFrontDebug();
   if (hudOn) drawHUD();
+  // projector: hide the mouse pointer when it hasn't moved for a few seconds
+  const hide = !calib.on && now - lastMouseMove > 3000;
+  if (hide !== cursorHidden) { cursorHidden = hide; if (hide) noCursor(); else cursor(); }
 }
+let lastMouseMove = 0, cursorHidden = false;
+function mouseMoved() { lastMouseMove = millis(); }
 
 // ---------------------------------------------------------------
 //  Keyboard
 // ---------------------------------------------------------------
-function keyPressed() {
+function keyPressed(e) {
   AudioEngine.ensure();
+  if (e && e.repeat && !calib.on) return false;   // holding a key down is one stomp, not many
   const k = (key || '').toLowerCase();
   // calibration keys first
   if (calib.on) {
